@@ -21,6 +21,8 @@ jira_files="$HOME/.cache/touch-sbx/jira-mcp-files"
 # O ~/.m2/repository de todos os sandboxes. É separado do da sua máquina.
 m2="$HOME/.cache/touch-sbx/m2-repository"
 
+erro() { echo "erro: $*" >&2; exit 1; }
+
 ajuda() {
   cat <<AJUDA
 touch-sbx: abre um sandbox de desenvolvimento da Touch, com o Claude.
@@ -37,6 +39,7 @@ confere a configuração da máquina (MCPs e senhas) e faz só o que faltar.
   OUTRAS_PASTAS    no formato PASTA[:DESTINO][:ro]; só valem na criação
 
 Opções:
+  --name NOME      nome do sandbox (padrão: touch-<pasta>)
   --novo           pergunta as pastas e o nome, e cria o sandbox
   --configurar     refaz a configuração da máquina; use ao trocar uma senha
   --rm             rascunho: remove o sandbox ao sair. O nome ganha o sufixo
@@ -46,23 +49,39 @@ Opções:
 As demais opções vão para o "sbx run", como --memory (veja: sbx run --help).
 
 Variáveis:
-  SBX_NAME         nome do sandbox (padrão: touch-<pasta>)
   TOUCH_SBX_KIT    kit a usar (padrão: ${kit})
 
 Exemplos:
   $eu ~/projetos/api
   $eu ~/projetos/api ~/projetos/documentacao:ro
+  $eu ~/projetos/api --name api-teste
   $eu ~/projetos/api --rm
 AJUDA
 }
 
-# Antes de tudo, para não mexer em nada. O que vem depois de "--" é do Claude.
-for a in "$@"; do
-  case "$a" in
+# valida_nome NOME
+valida_nome() { [[ "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; }
+
+# Antes de tudo, para não mexer em nada: a ajuda, e o --name, que o script
+# precisa conhecer para saber se o sandbox já existe. O que vem depois de "--"
+# é do Claude.
+SBX_NAME="${SBX_NAME:-}"
+nomeado='' rascunho=''
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
     -h|--help) ajuda; exit ;;
-    --) break ;;
+    --name) [ $# -gt 1 ] || erro "falta o nome depois de --name"; SBX_NAME="$2"; nomeado=sim; shift 2 ;;
+    --name=*) SBX_NAME="${1#--name=}"; nomeado=sim; shift ;;
+    --rm) rascunho=sim; args+=("$1"); shift ;;
+    --) args+=("$@"); break ;;
+    *) args+=("$1"); shift ;;
   esac
 done
+set -- ${args[@]+"${args[@]}"}
+if [ -n "$nomeado" ] && ! valida_nome "$SBX_NAME"; then
+  erro "nome inválido: '$SBX_NAME'. Use só letras, números, ponto e hífen"
+fi
 
 # --- Configuração da máquina ------------------------------------------------
 # As senhas ficam no cofre do sbx e nunca entram no sandbox: o proxy as coloca
@@ -74,8 +93,6 @@ gerrit_host=git.touchtec.com.br
 nexus_host=nexus3.touchtec.com.br
 # Só a porta de pull. As de push são bloqueadas pelo kit.
 nexus_docker="${nexus_host}:5000"
-
-erro() { echo "erro: $*" >&2; exit 1; }
 
 # confirma PERGUNTA PADRAO: s ou n, sendo PADRAO a resposta do Enter.
 confirma() {
@@ -282,14 +299,14 @@ pergunta() {
     fi
   done
   escolhas+=(${extras[@]+"${extras[@]}"})
-  padrao=$(nome_padrao "${escolhas[0]}")
+  padrao="${SBX_NAME:-$(nome_padrao "${escolhas[0]}")}"
   while true; do
     read -r -p "Nome do sandbox [$padrao]: " SBX_NAME || erro "cancelado"
     SBX_NAME="${SBX_NAME:-$padrao}"
-    if ! [[ "$SBX_NAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; then
+    if ! valida_nome "$SBX_NAME"; then
       echo "  use só letras, números, ponto e hífen"
     elif sbx inspect "$SBX_NAME" >/dev/null 2>&1; then
-      echo "  já existe um sandbox com esse nome; para abri-lo: sbx run --name $SBX_NAME"
+      echo "  já existe um sandbox com esse nome; para abri-lo: $eu --name $SBX_NAME"
     else
       break
     fi
@@ -318,16 +335,22 @@ if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
   shift
 fi
 nome=$(nome_padrao "$projeto")
-for a in "$@"; do
-  if [ "$a" = --rm ]; then nome="${nome}-rm"; fi
-done
+if [ -n "$rascunho" ]; then nome="${nome}-rm"; fi
 nome="${SBX_NAME:-$nome}"
 
 # O sbx constrói o kit local no próprio builder, e não no Docker da máquina.
 export SBX_KIT_BUILDER=sandbox
 
 if sbx inspect "$nome" >/dev/null 2>&1; then
+  if [ -n "$rascunho" ] && [ -n "$SBX_NAME" ]; then
+    erro "o sandbox $nome já existe e seria removido ao sair; use outro nome com --rm"
+  fi
   exec sbx run --name "$nome" "$@"
+fi
+
+# Um --name digitado errado, rodado da pasta pessoal, montaria tudo no sandbox.
+if [[ "$(cd "$HOME" && pwd -P)/" == "$(cd "$projeto" && pwd -P | sed 's,/$,,')/"* ]]; then
+  erro "o sandbox $nome não existe, e $projeto contém a sua pasta pessoal inteira; informe a pasta do projeto"
 fi
 
 configura

@@ -43,7 +43,7 @@ O comando pergunta o que configurar:
 
 As duas últimas só aparecem na primeira vez. Para ver todas as opções, use `touch-sbx --help`.
 
-Para atualizar, rode o `curl` de novo. Os sandboxes que já existem continuam na versão com que foram criados. Para instalar uma versão específica, use `| TOUCH_SBX_VERSAO=1.7.0 bash` no final.
+Para atualizar, rode o `curl` de novo. Os sandboxes que já existem continuam na versão com que foram criados. Para instalar uma versão específica, use `| TOUCH_SBX_VERSAO=1.8.0 bash` no final.
 
 ### O que você precisa ter
 
@@ -80,7 +80,7 @@ Sem a pasta, o script usa a atual. Na primeira vez, ele baixa o kit e cria o san
 Com a máquina configurada, o script só executa o `sbx run`, com as opções certas:
 
 ```bash
-sbx run claude --name touch-meu-projeto --kit ghcr.io/gleison-touch/touch-sbx:1.7.0 --skills off \
+sbx run claude --name touch-meu-projeto --kit ghcr.io/gleison-touch/touch-sbx:1.8.0 --skills off \
   --static-mcp touchhealth-jira-mcp,touchhealth-gerrit-mcp,touchhealth-confluence-mcp \
   ~/Workspace/meu-projeto ~/.cache/touch-sbx/gerrit-mcp-files:ro ~/.cache/touch-sbx/jira-mcp-files:ro \
   ~/.cache/touch-sbx/m2-repository:/home/agent/.m2/repository
@@ -130,7 +130,7 @@ O nome ganha o sufixo `-rm`, para não tocar no sandbox normal do projeto. O que
 
 | Para | Comando |
 |---|---|
-| Usar outro nome | `SBX_NAME=touch-teste touch-sbx ~/Workspace/meu-projeto` |
+| Usar outro nome | `touch-sbx ~/Workspace/meu-projeto --name touch-teste`. Para abrir de novo, basta `touch-sbx --name touch-teste` |
 | Abrir um terminal no sandbox | `sbx exec -it touch-meu-projeto bash` |
 | Remover | `sbx rm touch-meu-projeto` |
 
@@ -202,7 +202,7 @@ O argumento `jdkRelease` é a tag de release em [temurin8-binaries](https://gith
 2. Crie a tag com o mesmo número e envie:
 
    ```bash
-   git tag v1.7.0 && git push origin main v1.7.0
+   git tag v1.8.0 && git push origin main v1.8.0
    ```
 
 O GitHub Actions (`.github/workflows/publicar.yml`) publica a imagem em `ghcr.io/gleison-touch/touch-sbx`, para Intel e ARM, e depois a release com o `install.sh` e os scripts. Se a tag e a versão do kit forem diferentes, ele para antes de publicar.

@@ -6,7 +6,7 @@
 # Instala os scripts em ~/.local/share/touch-sbx e o comando touch-sbx em
 # ~/.local/bin. Rode de novo para atualizar. Não usa sudo.
 #
-#   TOUCH_SBX_VERSAO  versão a instalar, como 1.7.0 (padrão: a última)
+#   TOUCH_SBX_VERSAO  versão a instalar, como 1.8.0 (padrão: a última)
 set -euo pipefail
 
 erro() { echo "erro: $*" >&2; exit 1; }
