@@ -6,7 +6,7 @@ description: >-
   Temurin 8, Maven 3 e acesso somente leitura ao nexus3
   da Touch (Maven, npm e Docker). A credencial do Nexus fica no host: o proxy
   do sandbox a injeta nas requisições, e ela nunca entra no sandbox.
-version: "1.8.0"
+version: "1.8.1"
 
 args:
   jdkRelease:
