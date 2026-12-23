@@ -1,0 +1,40 @@
+# Publica uma versão: git tag v1.5.0 && git push origin v1.5.0
+# Primeiro a imagem do kit no GHCR, depois a release com o install.sh. Assim a
+# última release sempre tem uma imagem.
+name: Publicar
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Confere se a tag é a versão do kit
+        run: |
+          versao=$(sed -n 's/^version: "\(.*\)"$/\1/p' kit/touch-sbx/touch-sbx.yaml)
+          [ "$GITHUB_REF_NAME" = "v$versao" ] || { echo "::error::a tag é $GITHUB_REF_NAME, mas o kit é $versao"; exit 1; }
+          echo "versao=$versao" >> "$GITHUB_ENV"
+      - name: Publica a imagem do kit
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+          docker buildx build kit/touch-sbx -f kit/touch-sbx/touch-sbx.yaml \
+            --platform linux/amd64,linux/arm64 \
+            -t "ghcr.io/${GITHUB_REPOSITORY}:${versao}" --push
+      - name: Cria a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir pacote
+          cp -R scripts pacote/
+          echo "$versao" > pacote/VERSAO
+          tar -czf touch-sbx.tar.gz -C pacote .
+          gh release create "$GITHUB_REF_NAME" install.sh touch-sbx.tar.gz --title "$versao" --generate-notes

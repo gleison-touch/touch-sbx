@@ -1,0 +1,204 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: Touch dev (Java 8 + Maven 3 + Nexus Touch)
+description: >-
+  Temurin 8, Maven 3 e acesso somente leitura ao nexus3
+  da Touch (Maven, npm e Docker). A credencial do Nexus fica no host: o proxy
+  do sandbox a injeta nas requisições, e ela nunca entra no sandbox.
+version: "1.6.0"
+
+args:
+  jdkRelease:
+    default: jdk8u514-b01
+    pattern: '^jdk8u[0-9]+-b[0-9]+$'
+    description: Tag de release do Temurin 8 (github.com/adoptium/temurin8-binaries)
+    buildArg: JDK_RELEASE
+  mavenVersion:
+    default: 3.10.2
+    pattern: '^3\.[0-9]+\.[0-9]+$'
+    description: Versão do Apache Maven 3
+    buildArg: MAVEN_VERSION
+  nexusHost:
+    default: nexus3.touchtec.com.br
+    pattern: '^[A-Za-z0-9.-]+$'
+    description: Host do Nexus da Touch
+  touchToolsBranch:
+    default: alpha
+    pattern: '^[A-Za-z0-9._/-]+$'
+    description: Branch do touch-ai-tools de onde o idd é baixado
+
+capabilities:
+  # O proxy injeta a credencial em toda requisição ao host do Nexus, em
+  # qualquer porta: o credential@1 não tem campo de porta. Por isso a escrita
+  # é barrada aqui, na rede, e não só pelas permissões da conta no Nexus.
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      # Só durante a criação: baixar as skills do idd do Gerrit. Não negue esse
+      # host em runtime.deny: o sbx aplica a negação também à instalação.
+      install:
+        allow:
+          - hosts: [git.touchtec.com.br]
+            methods: [GET]
+            paths: [/gerrit/a/plugins/gitiles/touch-ai-tools/+archive/**]
+      runtime:
+        allow:
+          # Só leitura, nas portas 443 (Maven/npm) e 5000 (Docker, pull):
+          # Maven, npm install e docker pull usam só GET e HEAD.
+          - hosts:
+              - ${{ kit.args.nexusHost }}
+            methods: [GET, HEAD]
+        deny:
+          # Porta de push do Docker: sem conexão, a credencial não chega a ela.
+          - ${{ kit.args.nexusHost }}:5001
+          - ${{ kit.args.nexusHost }}:5002
+
+  - type: com.docker.sandbox/credential@1
+    config:
+      service: touch-nexus
+      phase: runtime
+      apiKey:
+        name: TOUCH_NEXUS_AUTH
+        proxyManaged: true
+        inject:
+          - domain: ${{ kit.args.nexusHost }}
+            header: Authorization
+            format: "Basic %s"
+
+  # Opcional: sem ela, o sandbox abre sem o idd.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    config:
+      service: touch-gerrit
+      phase: install
+      apiKey:
+        proxyManaged: true
+        inject:
+          - domain: git.touchtec.com.br
+            header: Authorization
+            format: "Basic %s"
+
+  # Nome e e-mail do git da sua máquina, para os commits locais do agente.
+  - type: com.docker.sandbox/git-identity@1
+    optional: true
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - description: Exporta JAVA_HOME, MAVEN_HOME e PATH do Java 8/Maven
+          user: "0"
+          command: |
+            set -eu
+            f=/etc/sandbox-persistent.sh
+            grep -q '# touch-sbx' "$f" 2>/dev/null || cat >> "$f" <<'EOF'
+            # touch-sbx
+            export JAVA_HOME=/opt/java/jdk8
+            export MAVEN_HOME=/opt/maven
+            # Testes no navegador (karma): usa o Chromium do sandbox. O puppeteer
+            # antigo baixaria um Chrome só para Intel, que não roda em ARM.
+            export CHROME_BIN=/usr/bin/chromium
+            export CHROMIUM_BIN=/usr/bin/chromium
+            export PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+            export PUPPETEER_SKIP_DOWNLOAD=true
+            export PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
+            case ":$PATH:" in *":/opt/java/jdk8/bin:"*) ;; *) export PATH="/opt/java/jdk8/bin:/opt/maven/bin:$PATH" ;; esac
+            EOF
+        - description: Instala o Chromium, para os testes do karma, e fontes, exigidas pelo build de imagens Docker dos módulos
+          user: "0"
+          command: |
+            set -eu
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y --no-install-recommends chromium fontconfig fonts-dejavu-core
+            rm -rf /var/lib/apt/lists/*
+        - description: Dá ao agente a posse de ~/.m2
+          user: "0"
+          # Sem -R: ~/.m2/repository é uma pasta da sua máquina, montada pelo
+          # touch-sbx.sh e compartilhada pelos sandboxes.
+          command: mkdir -p /home/agent/.m2 && chown 1000:1000 /home/agent/.m2
+        - description: Baixa as skills do idd do Gerrit
+          user: "0"
+          command: /usr/local/lib/touch-sbx/baixar-idd.sh '${{ kit.args.touchToolsBranch }}'
+
+      startup:
+        - description: Confia no CA do proxy do sandbox no truststore do Java 8
+          user: "0"
+          command: |
+            set -eu
+            ca=/usr/local/share/ca-certificates/proxy-ca.crt
+            ks=/opt/java/jdk8/jre/lib/security/cacerts
+            kt=/opt/java/jdk8/bin/keytool
+            [ -f "$ca" ] || exit 0
+            if "$kt" -exportcert -rfc -alias sbx-proxy-ca -keystore "$ks" -storepass changeit 2>/dev/null \
+                 | diff -q - "$ca" >/dev/null 2>&1; then
+              exit 0
+            fi
+            "$kt" -delete -alias sbx-proxy-ca -keystore "$ks" -storepass changeit >/dev/null 2>&1 || true
+            "$kt" -importcert -noprompt -trustcacerts -alias sbx-proxy-ca -file "$ca" -keystore "$ks" -storepass changeit
+
+        - description: Instala o idd, das skills montadas ou baixadas
+          user: "0"
+          command: /usr/local/lib/touch-sbx/instalar-idd.sh
+
+      files:
+        - path: /home/agent/.m2/settings.xml
+          mode: "0644"
+          overwrite: false
+          description: settings.xml apontando para o Nexus da Touch
+          content: |
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!--
+              Gerado pelo kit touch-sbx. Não há <servers>: o proxy do sandbox
+              autentica as requisições ao Nexus com a credencial guardada no host
+              (sbx secret set touch-nexus).
+            -->
+            <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+                      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                      xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+              <activeProfiles>
+                <activeProfile>touch-default</activeProfile>
+              </activeProfiles>
+              <profiles>
+                <profile>
+                  <id>touch-default</id>
+                  <properties>
+                    <heals_enforce_phase>none</heals_enforce_phase>
+                  </properties>
+                </profile>
+              </profiles>
+              <!--
+                O transporte HTTP do Maven 3.9+ ignora o proxy do JAVA_TOOL_OPTIONS.
+                Sem isto, o Maven sai direto, o proxy do sbx não injeta a credencial
+                e o Nexus responde 401.
+              -->
+              <proxies>
+                <proxy>
+                  <id>sbx-proxy</id>
+                  <active>true</active>
+                  <protocol>http</protocol>
+                  <host>gateway.docker.internal</host>
+                  <port>3128</port>
+                  <nonProxyHosts>localhost|127.*|[::1]|gateway.docker.internal</nonProxyHosts>
+                </proxy>
+              </proxies>
+              <mirrors>
+                <mirror>
+                  <id>touch-nexus3</id>
+                  <name>Touch Nexus 3 Group</name>
+                  <url>https://${{ kit.args.nexusHost }}/repository/maven-public/</url>
+                  <mirrorOf>*</mirrorOf>
+                </mirror>
+              </mirrors>
+              <pluginGroups>
+                <pluginGroup>br.com.touchtec.maven.plugins</pluginGroup>
+              </pluginGroups>
+            </settings>
+
+        - path: /home/agent/.npmrc
+          mode: "0644"
+          overwrite: false
+          description: .npmrc apontando para o Nexus da Touch
+          content: |
+            # Gerado pelo kit touch-sbx. Sem token: o proxy do sandbox autentica no Nexus.
+            registry=https://${{ kit.args.nexusHost }}/repository/npm-all/
+            ignore-scripts=true

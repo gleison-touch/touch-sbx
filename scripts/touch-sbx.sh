@@ -1,0 +1,311 @@
+#!/usr/bin/env bash
+# Abre um sandbox de desenvolvimento da Touch: um "sbx run claude" com o kit
+# touch-sbx e as opções de que ele precisa.
+#
+# Uso: touch-sbx [PASTA_DO_PROJETO] [OUTRAS_PASTAS...] [opções do "sbx run"]
+#      touch-sbx --novo
+#      touch-sbx --configurar
+#
+#   PASTA_DO_PROJETO  padrão: pasta atual; é onde o Claude começa
+#   OUTRAS_PASTAS     no formato PASTA[:DESTINO][:ro]; só valem na criação
+#   --rm              rascunho: remove o sandbox ao sair. O nome ganha o sufixo
+#                     -rm, para nunca remover o sandbox normal do projeto
+#   --novo            pergunta as pastas e o nome, e cria o sandbox
+#   --configurar      refaz a configuração da máquina e sai; use ao trocar uma senha
+#   SBX_NAME          nome do sandbox (padrão: touch-<pasta>)
+#   TOUCH_SBX_KIT     kit a usar. Padrão: o publicado no GHCR, na versão instalada
+#                     pelo install.sh; num clone do repositório, o kit local
+#
+# Na primeira vez cria o sandbox; depois só reconecta. Antes de criar, confere
+# a configuração da máquina e faz só o que faltar: MCPs, senha do Gerrit e do Nexus.
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+registro=ghcr.io/gleison-touch/
+if [ -f "$repo/VERSAO" ]; then
+  eu=touch-sbx
+  kit="${registro}touch-sbx:$(cat "$repo/VERSAO")"
+else
+  eu=scripts/touch-sbx.sh
+  kit="${repo}/kit/touch-sbx"
+fi
+kit="${TOUCH_SBX_KIT:-$kit}"
+mcps=touchhealth-jira-mcp,touchhealth-gerrit-mcp,touchhealth-confluence-mcp
+# Onde os MCPs, que rodam na sua máquina, gravam os arquivos que o agente lê.
+gerrit_files="$HOME/.cache/touch-sbx/gerrit-mcp-files"
+jira_files="$HOME/.cache/touch-sbx/jira-mcp-files"
+# O ~/.m2/repository de todos os sandboxes. É separado do da sua máquina.
+m2="$HOME/.cache/touch-sbx/m2-repository"
+
+# --- Configuração da máquina ------------------------------------------------
+# As senhas ficam no cofre do sbx e nunca entram no sandbox: o proxy as coloca
+# nas requisições.
+
+mcp_bin="${TOUCHHEALTH_MCP_BIN:-$HOME/.local/bin}"
+credentials="$HOME/.config/sbx/credentials.yaml"
+gerrit_host=git.touchtec.com.br
+nexus_host=nexus3.touchtec.com.br
+# Só a porta de pull. As de push são bloqueadas pelo kit.
+nexus_docker="${nexus_host}:5000"
+
+erro() { echo "erro: $*" >&2; exit 1; }
+
+# confirma PERGUNTA PADRAO: s ou n, sendo PADRAO a resposta do Enter.
+confirma() {
+  local r opcoes="[s/N]"
+  [ -t 0 ] || erro "preciso de um terminal para perguntar: $1"
+  if [ "$2" = s ]; then opcoes="[S/n]"; fi
+  while true; do
+    read -r -p "$1 $opcoes " r || erro "cancelado"
+    case "${r:-$2}" in
+      [sSyY]|[sS]im) return 0 ;;
+      [nN]|[nN]ão|[nN]ao) return 1 ;;
+    esac
+  done
+}
+
+# tem_segredo TIPO NOME
+tem_segredo() { grep -qE "^\(global\) +$1 +$2 " <<<"$segredos"; }
+
+# confere_senha NOME USUARIO SENHA URL: testa a senha antes de guardá-la. O curl
+# a lê da entrada padrão, para não expô-la na linha de comando.
+confere_senha() {
+  local u=${2//\\/\\\\} s=${3//\\/\\\\} status
+  status=$(printf 'user = "%s:%s"\n' "${u//\"/\\\"}" "${s//\"/\\\"}" \
+    | curl -s -m 20 -o /dev/null -w '%{http_code}' -K - "$4") || status=000
+  case "$status" in
+    200) ;;
+    000) erro "o $1 não respondeu; confira a VPN" ;;
+    401) erro "o $1 recusou o usuário ou a senha; nada foi guardado" ;;
+    *)   erro "o $1 respondeu HTTP ${status}; nada foi guardado" ;;
+  esac
+}
+
+# guarda_segredo SERVICO USUARIO SENHA: o valor vai em "Authorization: Basic".
+guarda_segredo() {
+  local saida
+  # O sbx escreve "Enter secret:" mesmo lendo da entrada padrão; só mostra se falhar.
+  saida=$(printf '%s:%s' "$2" "$3" | base64 | tr -d '\n' | sbx secret set "$1" --force 2>&1) || erro "$saida"
+}
+
+# autoriza SERVICO HOST: permite usar o segredo nesse host.
+autoriza() {
+  mkdir -p "$(dirname "$credentials")"
+  [ -s "$credentials" ] || printf 'bindings:\n' > "$credentials"
+  if grep -qE "^[[:space:]]+$1:" "$credentials"; then return; fi
+  grep -qE '^bindings:[[:space:]]*$' "$credentials" \
+    || erro "não reconheci o formato de ${credentials}. Inclua em 'bindings:' a entrada $1, com apiKey.domains: [$2]"
+  cp "$credentials" "${credentials}.bak"
+  awk -v svc="$1" -v host="$2" '
+    { print }
+    /^bindings:[[:space:]]*$/ && !feito {
+      print "  " svc ":"; print "    apiKey:"; print "      domains: [" host "]"; feito = 1
+    }' "${credentials}.bak" > "$credentials"
+}
+
+# Registra os MCPs somente leitura. Refaz se este repositório mudou de lugar.
+configura_mcps() {
+  local s nome comando saida
+  command -v python3 >/dev/null || erro "falta o python3, usado pelo MCP do Jira"
+  for s in jira gerrit confluence; do
+    nome="touchhealth-${s}-mcp" comando="${repo}/scripts/mcp/${s}.sh"
+    [ -x "${mcp_bin}/${nome}-wrapper" ] \
+      || erro "falta ${mcp_bin}/${nome}-wrapper; instale os MCPs da Touch com o touchhealth-mcp-setup"
+    saida=$(sbx mcp inspect "$nome" 2>/dev/null || true)
+    if grep -qE "^ *Command: +" <<<"$saida" && grep -qF " ${comando}" <<<"$saida"; then continue; fi
+    sbx mcp rm --force "$nome" >/dev/null 2>&1 || true
+    saida=$(sbx mcp add "$nome" --command "$comando" --dir "$HOME" 2>&1) || erro "$saida"
+    echo "✓ ${nome} registrado, somente leitura"
+  done
+}
+
+# Copia a senha que o MCP do Gerrit já tem no keyring. O kit baixa o idd com ela.
+configura_gerrit() {
+  if [ -z "$refazer" ] && tem_segredo service touch-gerrit; then
+    autoriza touch-gerrit "$gerrit_host"
+    return
+  fi
+  local usuario senha
+  usuario=$(sed -n 's/^export GERRIT_USERNAME=//p' "${mcp_bin}/touchhealth-gerrit-mcp-wrapper" | tr -d "\"'")
+  [ -n "$usuario" ] || erro "não achei o usuário do Gerrit em ${mcp_bin}/touchhealth-gerrit-mcp-wrapper"
+  senha=$("${mcp_bin}/keyring" get touch-gerrit-http "$usuario") \
+    || erro "não achei no keyring a senha do Gerrit de ${usuario}; rode o touchhealth-mcp-setup"
+  confere_senha Gerrit "$usuario" "$senha" "https://${gerrit_host}/gerrit/a/projects/touch-ai-tools"
+  guarda_segredo touch-gerrit "$usuario" "$senha"
+  autoriza touch-gerrit "$gerrit_host"
+  echo "✓ senha do Gerrit guardada"
+}
+
+# Pede a senha do Nexus: a do ~/.m2/settings.xml está criptografada.
+configura_nexus() {
+  if [ -z "$refazer" ] && tem_segredo service touch-nexus && tem_segredo registry "$nexus_docker"; then
+    autoriza touch-nexus "$nexus_host"
+    return
+  fi
+  [ -t 0 ] || erro "falta a senha do Nexus; rode num terminal: $eu --configurar"
+  local usuario senha saida
+  read -r -p "Usuário do Nexus (${nexus_host}): " usuario
+  read -r -s -p "Senha do Nexus: " senha
+  echo
+  [ -n "$usuario" ] && [ -n "$senha" ] || erro "usuário e senha são obrigatórios"
+  confere_senha Nexus "$usuario" "$senha" "https://${nexus_host}/repository/maven-public/junit/junit/4.12/junit-4.12.pom"
+  guarda_segredo touch-nexus "$usuario" "$senha"
+  autoriza touch-nexus "$nexus_host"
+  saida=$(printf '%s' "$senha" | sbx secret set --all-sandboxes --force \
+    --registry "$nexus_docker" --username "$usuario" --password-stdin 2>&1) || erro "$saida"
+  echo "✓ senha do Nexus guardada, para Maven, npm e Docker"
+}
+
+# O sbx só aceita kits do Docker Hub. Libera os deste dono, com a sua confirmação.
+libera_registro() {
+  [[ "$kit" == "$registro"* ]] || return 0
+  local atual nova
+  atual=$(sbx settings get kit.allowedSources) || erro "não consegui ler kit.allowedSources do sbx"
+  nova=$(python3 -c '
+import json, sys
+lista, registro = json.loads(sys.argv[1]), sys.argv[2]
+if not any(registro.startswith(p) for p in lista):
+    print(json.dumps(lista + [registro]))' "$atual" "$registro") \
+    || erro "não entendi o valor de kit.allowedSources: $atual"
+  [ -n "$nova" ] || return 0
+  echo "O sbx só aceita kits de origens liberadas, e o touch-sbx vem de ${registro}"
+  confirma "Liberar kits de ${registro} no sbx?" s \
+    || erro "sem isso o sbx não baixa o kit"
+  sbx settings set kit.allowedSources "$nova" >/dev/null
+  echo "✓ kits de ${registro} liberados"
+}
+
+configura() {
+  libera_registro
+  segredos=$(sbx secret ls)
+  configura_mcps
+  configura_gerrit
+  configura_nexus
+  mkdir -p -m 700 "$gerrit_files" "$jira_files" "$m2"
+}
+
+# Só avisa: a opção vale para todos os sandboxes, inclusive os de outros
+# projetos, e exige reiniciar o serviço do sbx.
+avisa_ssh() {
+  [ "$(sbx settings get ssh.agentForwardingEnabled 2>/dev/null)" = true ] || return 0
+  cat >&2 <<'AVISO'
+aviso: os sandboxes podem usar as chaves SSH desta máquina, e este projeto não
+       precisa delas. Para bloquear em todos os sandboxes, feche os abertos e rode:
+         sbx settings set ssh.agentForwardingEnabled false
+         sbx daemon restart
+AVISO
+}
+
+# --- Sandbox ----------------------------------------------------------------
+
+command -v sbx >/dev/null || erro "sbx não encontrado no PATH"
+avisa_ssh
+
+refazer=
+if [ "${1:-}" = --configurar ]; then
+  refazer=sim
+  configura
+  echo "✓ máquina configurada"
+  exit
+fi
+
+# nome_padrao PASTA
+nome_padrao() {
+  echo "touch-$(basename "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-' | sed 's/--*/-/g; s/^-//; s/-$//')"
+}
+
+# le_pasta PERGUNTA PADRAO: põe em $pasta o caminho completo, ou vazio.
+le_pasta() {
+  while true; do
+    read -e -r -p "$1" pasta || erro "cancelado"
+    pasta="${pasta:-$2}"
+    pasta="${pasta%"${pasta##*[![:space:]]}"}"
+    [ -n "$pasta" ] || return 0
+    case "$pasta" in "~"|"~/"*) pasta="$HOME${pasta#\~}" ;; esac
+    if ! pasta=$(cd "$pasta" 2>/dev/null && pwd -P); then
+      echo "  essa pasta não existe"
+    # Daria ao agente as suas senhas e chaves.
+    elif [[ "$(cd "$HOME" && pwd -P)/" == "${pasta%/}/"* ]]; then
+      echo "  essa pasta contém a sua pasta pessoal inteira; escolha uma mais específica"
+    else
+      return 0
+    fi
+  done
+}
+
+# Pergunta o que montar e põe em $escolhas os argumentos da criação.
+pergunta() {
+  [ -t 0 ] || erro "o --novo faz perguntas; rode num terminal"
+  local pasta padrao='' extras=() a
+  if [ "$PWD" != "$HOME" ] && [ "$PWD" != / ]; then padrao="$PWD"; fi
+  echo "Vamos criar um sandbox. Enter aceita o valor entre colchetes."
+  echo
+  while true; do
+    le_pasta "Pasta do projeto${padrao:+ [$padrao]}: " "$padrao"
+    [ -z "$pasta" ] || break
+  done
+  escolhas=("$pasta")
+  while true; do
+    le_pasta "Outra pasta para montar (Enter para seguir): " ""
+    [ -n "$pasta" ] || break
+    if confirma "  O agente pode alterar os arquivos dela?" n; then
+      extras+=("$pasta")
+    else
+      extras+=("$pasta:ro")
+    fi
+  done
+  escolhas+=(${extras[@]+"${extras[@]}"})
+  padrao=$(nome_padrao "${escolhas[0]}")
+  while true; do
+    read -r -p "Nome do sandbox [$padrao]: " SBX_NAME || erro "cancelado"
+    SBX_NAME="${SBX_NAME:-$padrao}"
+    if ! [[ "$SBX_NAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; then
+      echo "  use só letras, números, ponto e hífen"
+    elif sbx inspect "$SBX_NAME" >/dev/null 2>&1; then
+      echo "  já existe um sandbox com esse nome; para abri-lo: sbx run --name $SBX_NAME"
+    else
+      break
+    fi
+  done
+  echo
+  echo "Sandbox: $SBX_NAME"
+  for a in "${escolhas[@]}"; do
+    case "$a" in
+      *:ro) echo "  ${a%:ro} (só leitura)" ;;
+      *)    echo "  $a" ;;
+    esac
+  done
+  confirma "Criar agora?" s || { echo "Nada foi criado. Para recomeçar: $eu --novo"; exit 0; }
+  echo
+}
+
+if [ "${1:-}" = --novo ]; then
+  shift
+  pergunta
+  set -- "${escolhas[@]}" "$@"
+fi
+
+projeto="$PWD"
+if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
+  projeto="$(cd "$1" && pwd)"
+  shift
+fi
+nome=$(nome_padrao "$projeto")
+for a in "$@"; do
+  if [ "$a" = --rm ]; then nome="${nome}-rm"; fi
+done
+nome="${SBX_NAME:-$nome}"
+
+# O sbx constrói o kit local no próprio builder, e não no Docker da máquina.
+export SBX_KIT_BUILDER=sandbox
+
+if sbx inspect "$nome" >/dev/null 2>&1; then
+  exec sbx run --name "$nome" "$@"
+fi
+
+configura
+
+# --skills off: libera ~/.claude/skills, onde o kit instala o idd.
+# --static-mcp: só estes MCPs; o agente não acha nem adiciona outros.
+exec sbx run claude --name "$nome" --kit "$kit" --skills off --static-mcp "$mcps" \
+  "$projeto" "${gerrit_files}:ro" "${jira_files}:ro" "${m2}:/home/agent/.m2/repository" "$@"
