@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Instala o touch-sbx e cria o primeiro sandbox, perguntando o que configurar.
+# Instala o touch-sbx. Não cria nenhum sandbox.
 #
 #   curl -fsSL https://github.com/gleison-touch/touch-sbx/releases/latest/download/install.sh | bash
 #
 # Instala os scripts em ~/.local/share/touch-sbx e o comando touch-sbx em
 # ~/.local/bin. Rode de novo para atualizar. Não usa sudo.
 #
-#   TOUCH_SBX_VERSAO  versão a instalar, como 1.6.0 (padrão: a última)
+#   TOUCH_SBX_VERSAO  versão a instalar, como 1.7.0 (padrão: a última)
 set -euo pipefail
 
 erro() { echo "erro: $*" >&2; exit 1; }
@@ -58,12 +58,9 @@ instala() {
     *) echo "aviso: inclua ~/.local/bin no PATH para usar o comando touch-sbx" >&2 ;;
   esac
 
-  # Com "curl | bash", a entrada padrão é o próprio script: as perguntas leem do terminal.
-  if { : </dev/tty; } 2>/dev/null; then
-    echo
-    exec "$comando" --novo </dev/tty
-  fi
-  echo "Para criar um sandbox, rode num terminal: touch-sbx --novo"
+  echo
+  echo "Para criar um sandbox:  touch-sbx --novo"
+  echo "Para ver as opções:     touch-sbx --help"
 }
 
 # No fim, para um download cortado no meio não executar nada.

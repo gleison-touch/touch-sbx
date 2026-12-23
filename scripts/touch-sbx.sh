@@ -1,23 +1,7 @@
 #!/usr/bin/env bash
 # Abre um sandbox de desenvolvimento da Touch: um "sbx run claude" com o kit
 # touch-sbx e as opções de que ele precisa.
-#
-# Uso: touch-sbx [PASTA_DO_PROJETO] [OUTRAS_PASTAS...] [opções do "sbx run"]
-#      touch-sbx --novo
-#      touch-sbx --configurar
-#
-#   PASTA_DO_PROJETO  padrão: pasta atual; é onde o Claude começa
-#   OUTRAS_PASTAS     no formato PASTA[:DESTINO][:ro]; só valem na criação
-#   --rm              rascunho: remove o sandbox ao sair. O nome ganha o sufixo
-#                     -rm, para nunca remover o sandbox normal do projeto
-#   --novo            pergunta as pastas e o nome, e cria o sandbox
-#   --configurar      refaz a configuração da máquina e sai; use ao trocar uma senha
-#   SBX_NAME          nome do sandbox (padrão: touch-<pasta>)
-#   TOUCH_SBX_KIT     kit a usar. Padrão: o publicado no GHCR, na versão instalada
-#                     pelo install.sh; num clone do repositório, o kit local
-#
-# Na primeira vez cria o sandbox; depois só reconecta. Antes de criar, confere
-# a configuração da máquina e faz só o que faltar: MCPs, senha do Gerrit e do Nexus.
+# O uso está na função ajuda.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -36,6 +20,49 @@ gerrit_files="$HOME/.cache/touch-sbx/gerrit-mcp-files"
 jira_files="$HOME/.cache/touch-sbx/jira-mcp-files"
 # O ~/.m2/repository de todos os sandboxes. É separado do da sua máquina.
 m2="$HOME/.cache/touch-sbx/m2-repository"
+
+ajuda() {
+  cat <<AJUDA
+touch-sbx: abre um sandbox de desenvolvimento da Touch, com o Claude.
+
+Uso:
+  $eu [PASTA] [OUTRAS_PASTAS...] [opções]
+  $eu --novo
+  $eu --configurar
+
+Na primeira vez cria o sandbox da pasta; depois só reconecta. Antes de criar,
+confere a configuração da máquina (MCPs e senhas) e faz só o que faltar.
+
+  PASTA            pasta do projeto, onde o Claude começa (padrão: a atual)
+  OUTRAS_PASTAS    no formato PASTA[:DESTINO][:ro]; só valem na criação
+
+Opções:
+  --novo           pergunta as pastas e o nome, e cria o sandbox
+  --configurar     refaz a configuração da máquina; use ao trocar uma senha
+  --rm             rascunho: remove o sandbox ao sair. O nome ganha o sufixo
+                   -rm, para nunca remover o sandbox normal do projeto
+  -h, --help       mostra esta ajuda
+
+As demais opções vão para o "sbx run", como --memory (veja: sbx run --help).
+
+Variáveis:
+  SBX_NAME         nome do sandbox (padrão: touch-<pasta>)
+  TOUCH_SBX_KIT    kit a usar (padrão: ${kit})
+
+Exemplos:
+  $eu ~/projetos/api
+  $eu ~/projetos/api ~/projetos/documentacao:ro
+  $eu ~/projetos/api --rm
+AJUDA
+}
+
+# Antes de tudo, para não mexer em nada. O que vem depois de "--" é do Claude.
+for a in "$@"; do
+  case "$a" in
+    -h|--help) ajuda; exit ;;
+    --) break ;;
+  esac
+done
 
 # --- Configuração da máquina ------------------------------------------------
 # As senhas ficam no cofre do sbx e nunca entram no sandbox: o proxy as coloca

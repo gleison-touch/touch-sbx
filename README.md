@@ -27,7 +27,13 @@ O comando `touch-sbx` junta ao kit o que ele não consegue definir sozinho: os M
 curl -fsSL https://github.com/gleison-touch/touch-sbx/releases/latest/download/install.sh | bash
 ```
 
-O instalador põe os scripts em `~/.local/share/touch-sbx` e o comando `touch-sbx` em `~/.local/bin`, sem `sudo`. Depois pergunta o que configurar e cria o primeiro sandbox:
+O instalador põe os scripts em `~/.local/share/touch-sbx` e o comando `touch-sbx` em `~/.local/bin`, sem `sudo`. Ele não cria nenhum sandbox. Para criar o primeiro:
+
+```bash
+touch-sbx --novo
+```
+
+O comando pergunta o que configurar:
 
 - a pasta do projeto, onde o Claude começa;
 - outras pastas para montar, e se o agente pode alterá-las;
@@ -35,13 +41,9 @@ O instalador põe os scripts em `~/.local/share/touch-sbx` e o comando `touch-sb
 - se o `sbx` pode usar kits de `ghcr.io/gleison-touch/`. Por padrão, ele só aceita os do Docker Hub;
 - a sua senha do Nexus.
 
-Para responder às perguntas de novo e criar outro sandbox:
+As duas últimas só aparecem na primeira vez. Para ver todas as opções, use `touch-sbx --help`.
 
-```bash
-touch-sbx --novo
-```
-
-Para atualizar, rode o `curl` de novo. Os sandboxes que já existem continuam na versão com que foram criados. Para instalar uma versão específica, use `| TOUCH_SBX_VERSAO=1.6.0 bash` no final.
+Para atualizar, rode o `curl` de novo. Os sandboxes que já existem continuam na versão com que foram criados. Para instalar uma versão específica, use `| TOUCH_SBX_VERSAO=1.7.0 bash` no final.
 
 ### O que você precisa ter
 
@@ -78,7 +80,7 @@ Sem a pasta, o script usa a atual. Na primeira vez, ele baixa o kit e cria o san
 Com a máquina configurada, o script só executa o `sbx run`, com as opções certas:
 
 ```bash
-sbx run claude --name touch-meu-projeto --kit ghcr.io/gleison-touch/touch-sbx:1.6.0 --skills off \
+sbx run claude --name touch-meu-projeto --kit ghcr.io/gleison-touch/touch-sbx:1.7.0 --skills off \
   --static-mcp touchhealth-jira-mcp,touchhealth-gerrit-mcp,touchhealth-confluence-mcp \
   ~/Workspace/meu-projeto ~/.cache/touch-sbx/gerrit-mcp-files:ro ~/.cache/touch-sbx/jira-mcp-files:ro \
   ~/.cache/touch-sbx/m2-repository:/home/agent/.m2/repository
@@ -200,7 +202,7 @@ O argumento `jdkRelease` é a tag de release em [temurin8-binaries](https://gith
 2. Crie a tag com o mesmo número e envie:
 
    ```bash
-   git tag v1.6.0 && git push origin main v1.6.0
+   git tag v1.7.0 && git push origin main v1.7.0
    ```
 
 O GitHub Actions (`.github/workflows/publicar.yml`) publica a imagem em `ghcr.io/gleison-touch/touch-sbx`, para Intel e ARM, e depois a release com o `install.sh` e os scripts. Se a tag e a versão do kit forem diferentes, ele para antes de publicar.
