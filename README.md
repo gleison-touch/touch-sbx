@@ -43,7 +43,7 @@ O comando pergunta o que configurar:
 
 As duas últimas só aparecem na primeira vez. Para ver todas as opções, use `touch-sbx --help`.
 
-Para atualizar, rode o `curl` de novo. Os sandboxes que já existem continuam na versão com que foram criados. Para instalar uma versão específica, use `| TOUCH_SBX_VERSAO=1.8.0 bash` no final.
+Para atualizar, rode o `curl` de novo. Os sandboxes que já existem continuam na versão com que foram criados. Para instalar uma versão específica, use `| TOUCH_SBX_VERSAO=1.2.3 bash` no final, com o número de uma das [releases](https://github.com/gleison-touch/touch-sbx/releases).
 
 ### O que você precisa ter
 
@@ -80,7 +80,7 @@ Sem a pasta, o script usa a atual. Na primeira vez, ele baixa o kit e cria o san
 Com a máquina configurada, o script só executa o `sbx run`, com as opções certas:
 
 ```bash
-sbx run claude --name touch-meu-projeto --kit ghcr.io/gleison-touch/touch-sbx:1.8.0 --skills off \
+sbx run claude --name touch-meu-projeto --kit ghcr.io/gleison-touch/touch-sbx:VERSAO --skills off \
   --static-mcp touchhealth-jira-mcp,touchhealth-gerrit-mcp,touchhealth-confluence-mcp \
   ~/Workspace/meu-projeto ~/.cache/touch-sbx/gerrit-mcp-files:ro ~/.cache/touch-sbx/jira-mcp-files:ro \
   ~/.cache/touch-sbx/m2-repository:/home/agent/.m2/repository
@@ -198,16 +198,11 @@ O argumento `jdkRelease` é a tag de release em [temurin8-binaries](https://gith
 
 ### Publicar uma versão
 
-1. Mude o `version` em `kit/touch-sbx/touch-sbx.yaml` e faça o commit.
-2. Crie a tag com o mesmo número e envie:
+1. Envie os commits para a `main`. Não mude a versão nem crie a tag.
+2. No GitHub, abra [Actions → Publicar](https://github.com/gleison-touch/touch-sbx/actions/workflows/publicar.yml), clique em *Run workflow* e escolha o que muda na versão: `minor`, `patch` ou `major`.
+3. Depois, atualize o seu clone com `git pull`, porque o workflow cria um commit na `main`.
 
-   ```bash
-   git tag v1.8.0 && git push origin main v1.8.0
-   ```
-
-O GitHub Actions (`.github/workflows/publicar.yml`) publica a imagem em `ghcr.io/gleison-touch/touch-sbx`, para Intel e ARM, e depois a release com o `install.sh` e os scripts. Se a tag e a versão do kit forem diferentes, ele para antes de publicar.
-
-Na primeira publicação, o GitHub cria o pacote como privado. Torne-o público em *Package settings → Change visibility*. O GitHub não deixa voltar atrás.
+O workflow (`.github/workflows/publicar.yml`) calcula a versão a partir da última tag e a grava em `kit/touch-sbx/touch-sbx.yaml`, o único arquivo que tem o número. Depois publica a imagem no GHCR, para Intel e ARM, envia o commit e a tag e cria a release com o `install.sh` e os scripts. As notas da release são as mensagens dos commits desde a versão anterior, então escreva-as pensando em quem vai ler.
 
 ## Diferenças em relação ao `settings.xml` do host
 

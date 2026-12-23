@@ -1,25 +1,75 @@
-# Publica uma versão: git tag v1.5.0 && git push origin v1.5.0
-# Primeiro a imagem do kit no GHCR, depois a release com o install.sh. Assim a
-# última release sempre tem uma imagem.
+# Publica uma versão nova. Dispare em Actions → Publicar → Run workflow.
+#
+# Calcula a versão a partir da última tag, grava no kit, publica a imagem no
+# GHCR, envia o commit e a tag e cria a release com o install.sh. A release vem
+# por último: a mais recente sempre tem uma imagem.
 name: Publicar
+run-name: Publicar versão (${{ inputs.tipo }})
 on:
-  push:
-    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tipo:
+        description: 'O que muda: minor (1.2.3 → 1.3.0), patch (1.2.3 → 1.2.4) ou major (1.2.3 → 2.0.0)'
+        type: choice
+        options: [minor, patch, major]
+        default: minor
 
 permissions:
   contents: write
   packages: write
 
+# Duas publicações ao mesmo tempo calculariam a mesma versão.
+concurrency: publicar
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
   publicar:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - name: Confere se a tag é a versão do kit
+      - name: Confere a branch
         run: |
-          versao=$(sed -n 's/^version: "\(.*\)"$/\1/p' kit/touch-sbx/touch-sbx.yaml)
-          [ "$GITHUB_REF_NAME" = "v$versao" ] || { echo "::error::a tag é $GITHUB_REF_NAME, mas o kit é $versao"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::publique a partir da main"; exit 1; }
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Calcula a versão e escreve as notas
+        env:
+          TIPO: ${{ inputs.tipo }}
+        run: |
+          anterior=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+          if [ "$(git rev-list --count "$anterior..HEAD")" = 0 ]; then
+            echo "::error::não há commits depois da $anterior"; exit 1
+          fi
+          IFS=. read -r major minor patch <<<"${anterior#v}"
+          case "$TIPO" in
+            major) versao="$((major + 1)).0.0" ;;
+            minor) versao="$major.$((minor + 1)).0" ;;
+            patch) versao="$major.$minor.$((patch + 1))" ;;
+            *) echo "::error::tipo desconhecido: $TIPO"; exit 1 ;;
+          esac
+          {
+            git log --reverse --format='### %s%n%n%b' "$anterior..HEAD"
+            echo "**Comparação:** $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$anterior...v$versao"
+          } > "$RUNNER_TEMP/notas.md"
           echo "versao=$versao" >> "$GITHUB_ENV"
+          echo "Publicando $versao (anterior: $anterior)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Grava a versão no kit
+        run: |
+          kit=kit/touch-sbx/touch-sbx.yaml
+          perl -pi -e 's/^version: ".*"$/version: "$ENV{versao}"/' "$kit"
+          grep -qxF "version: \"$versao\"" "$kit"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # --allow-empty: o número já pode estar no arquivo.
+          git commit --allow-empty -m "Versão $versao" "$kit"
+          git tag "v$versao"
+
       - name: Publica a imagem do kit
         env:
           TOKEN: ${{ github.token }}
@@ -29,12 +79,18 @@ jobs:
           docker buildx build kit/touch-sbx -f kit/touch-sbx/touch-sbx.yaml \
             --platform linux/amd64,linux/arm64 \
             -t "ghcr.io/${GITHUB_REPOSITORY}:${versao}" --push
+
+      # Juntos ou nenhum: falha se a main andou durante a publicação.
+      - name: Envia o commit e a tag
+        run: git push --atomic origin HEAD:refs/heads/main "refs/tags/v$versao"
+
       - name: Cria a release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir pacote
-          cp -R scripts pacote/
-          echo "$versao" > pacote/VERSAO
-          tar -czf touch-sbx.tar.gz -C pacote .
-          gh release create "$GITHUB_REF_NAME" install.sh touch-sbx.tar.gz --title "$versao" --generate-notes
+          pacote=$(mktemp -d)
+          cp -R scripts "$pacote/"
+          echo "$versao" > "$pacote/VERSAO"
+          tar -czf touch-sbx.tar.gz -C "$pacote" .
+          gh release create "v$versao" install.sh touch-sbx.tar.gz \
+            --verify-tag --title "$versao" --notes-file "$RUNNER_TEMP/notas.md"
