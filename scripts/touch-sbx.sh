@@ -41,7 +41,8 @@ confere a configuração da máquina (MCPs e senhas) e faz só o que faltar.
 
 Opções:
   --name NOME      nome do sandbox (padrão: touch-<pasta>)
-  --novo           pergunta as pastas e o nome, e cria o sandbox
+  --novo           pergunta as pastas, o modo dos MCPs e o nome, e cria o
+                   sandbox
   --mcp-read-only  só leitura no Jira, no Gerrit e no Confluence. Sem ela, o
                    agente também escreve: comentários, campos, transições,
                    anexos. Só vale na criação
@@ -88,12 +89,6 @@ set -- ${args[@]+"${args[@]}"}
 if [ -n "$nomeado" ] && ! valida_nome "$SBX_NAME"; then
   erro "nome inválido: '$SBX_NAME'. Use só letras, números, ponto e hífen"
 fi
-
-# O registro no sbx vale para a máquina toda, e o modo, para cada sandbox. Por
-# isso cada modo tem os seus nomes: o somente leitura ganha o sufixo -ro.
-sufixo=''
-if [ -n "$leitura" ]; then sufixo=-ro; fi
-mcps="touchhealth-jira-mcp${sufixo},touchhealth-gerrit-mcp${sufixo},touchhealth-confluence-mcp${sufixo}"
 
 # --- Configuração da máquina ------------------------------------------------
 # As senhas ficam no cofre do sbx e nunca entram no sandbox: o proxy as coloca
@@ -159,14 +154,19 @@ autoriza() {
     }' "${credentials}.bak" > "$credentials"
 }
 
-# Registra os MCPs do modo escolhido. Refaz se este repositório mudou de lugar.
+# Registra os MCPs do modo escolhido e põe os nomes em $mcps. Refaz se este
+# repositório mudou de lugar. O registro no sbx vale para a máquina toda, e o
+# modo, para cada sandbox. Por isso cada modo tem os seus nomes: o somente
+# leitura ganha o sufixo -ro.
 configura_mcps() {
-  local s servidor nome comando saida modo='somente leitura' args=()
-  if [ -z "$leitura" ]; then modo='com escrita'; args=(--args completo); fi
+  local s servidor nome comando saida modo='somente leitura' sufixo=-ro args=()
+  if [ -z "$leitura" ]; then modo='com escrita' sufixo='' args=(--args completo); fi
+  mcps=''
   command -v python3 >/dev/null || erro "falta o python3, usado pelo MCP do Jira"
   for s in jira gerrit confluence; do
     servidor="touchhealth-${s}-mcp" comando="${repo}/scripts/mcp/${s}.sh"
     nome="${servidor}${sufixo}"
+    mcps+="${mcps:+,}${nome}"
     [ -x "${mcp_bin}/${servidor}-wrapper" ] \
       || erro "falta ${mcp_bin}/${servidor}-wrapper; instale os MCPs da Touch com o touchhealth-mcp-setup"
     # A linha inteira: o argumento "completo" também precisa conferir.
@@ -292,7 +292,8 @@ le_pasta() {
   done
 }
 
-# Pergunta o que montar e põe em $escolhas os argumentos da criação.
+# Pergunta o que montar e põe em $escolhas os argumentos da criação. Também
+# define $leitura, se o --mcp-read-only não foi usado.
 pergunta() {
   [ -t 0 ] || erro "o --novo faz perguntas; rode num terminal"
   local pasta padrao='' extras=() a
@@ -313,6 +314,9 @@ pergunta() {
       extras+=("$pasta:ro")
     fi
   done
+  if [ -z "$leitura" ] && ! confirma "O agente pode escrever no Jira e no Gerrit, com o seu usuário?" s; then
+    leitura=sim
+  fi
   escolhas+=(${extras[@]+"${extras[@]}"})
   padrao="${SBX_NAME:-$(nome_padrao "${escolhas[0]}")}"
   while true; do
@@ -337,7 +341,7 @@ pergunta() {
   if [ -n "$leitura" ]; then
     echo "  Jira, Gerrit e Confluence: só leitura"
   else
-    echo "  Jira, Gerrit e Confluence: leitura e escrita (--mcp-read-only para só leitura)"
+    echo "  Jira, Gerrit e Confluence: leitura e escrita"
   fi
   confirma "Criar agora?" s || { echo "Nada foi criado. Para recomeçar: $eu --novo"; exit 0; }
   echo

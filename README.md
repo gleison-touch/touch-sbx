@@ -37,6 +37,7 @@ O comando pergunta o que configurar:
 
 - a pasta do projeto, onde o Claude começa;
 - outras pastas para montar, e se o agente pode alterá-las;
+- se o agente pode [escrever no Jira e no Gerrit](#mcps-da-touch);
 - o nome do sandbox;
 - se o `sbx` pode usar kits de `ghcr.io/gleison-touch/`. Por padrão, ele só aceita os do Docker Hub;
 - a sua senha do Nexus.
@@ -168,7 +169,7 @@ O kit faz dois ajustes na cópia: os nomes `mcp__touchhealth-<x>-mcp__*` viram `
 
 ## MCPs da Touch
 
-Por padrão, o agente tem **todas as tools** dos MCPs de Jira, Gerrit e Confluence, inclusive as que escrevem. O que ele fizer sai com o seu usuário. Para liberar só a leitura, crie o sandbox com `--mcp-read-only`:
+Por padrão, o agente tem **todas as tools** dos MCPs de Jira, Gerrit e Confluence, inclusive as que escrevem. O que ele fizer sai com o seu usuário. Para liberar só a leitura, responda `n` à pergunta do `touch-sbx --novo` ou crie o sandbox com `--mcp-read-only`:
 
 ```bash
 touch-sbx ~/Workspace/meu-projeto --mcp-read-only
