@@ -39,7 +39,28 @@ RUN set -eux; \
       ln -s "${f#/out}" /out/usr/local/bin/; \
     done
 
+FROM --platform=$BUILDPLATFORM buildpack-deps:trixie-curl AS debs
+ARG TARGETARCH
+COPY dhi-deb-main.gpg /usr/share/keyrings/
+RUN set -eux; \
+    echo 'deb [signed-by=/usr/share/keyrings/dhi-deb-main.gpg] http://dhi.io/deb/debian/main trixie main' \
+      > /etc/apt/sources.list.d/dhi.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends apt-utils; \
+    mkdir -p /tmp/apt/lists/partial /tmp/apt/cache/archives/partial /debs; \
+    touch /tmp/apt/status; \
+    alvo="-o APT::Architecture=$TARGETARCH -o APT::Architectures=$TARGETARCH \
+      -o Dir::State::status=/tmp/apt/status -o Dir::State::lists=/tmp/apt/lists \
+      -o Dir::Cache=/tmp/apt/cache"; \
+    apt-get $alvo update; \
+    apt-get $alvo install -y --download-only --no-install-recommends \
+      chromium fontconfig fonts-dejavu-core; \
+    mv /tmp/apt/cache/archives/*.deb /debs/; \
+    cd /debs; \
+    apt-ftparchive packages . > Packages
+
 # /out espelha a raiz do sandbox: /out -> /
 FROM scratch
+COPY --from=debs /debs/ /usr/local/lib/touch-sbx/debs/
 COPY --from=build /out/ /
-COPY --chmod=755 baixar-idd.sh instalar-idd.sh /usr/local/lib/touch-sbx/
+COPY --chmod=755 baixar-idd.sh instalar-chromium.sh instalar-idd.sh /usr/local/lib/touch-sbx/

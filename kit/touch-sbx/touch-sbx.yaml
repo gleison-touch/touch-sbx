@@ -105,12 +105,7 @@ capabilities:
             EOF
         - description: Instala o Chromium, para os testes do karma, e fontes, exigidas pelo build de imagens Docker dos módulos
           user: "0"
-          command: |
-            set -eu
-            export DEBIAN_FRONTEND=noninteractive
-            apt-get update
-            apt-get install -y --no-install-recommends chromium fontconfig fonts-dejavu-core
-            rm -rf /var/lib/apt/lists/*
+          command: /usr/local/lib/touch-sbx/instalar-chromium.sh
         - description: Dá ao agente a posse de ~/.m2
           user: "0"
           # Sem -R: ~/.m2/repository é uma pasta da sua máquina, montada pelo

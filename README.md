@@ -11,7 +11,7 @@ Este repositório tem um kit (mixin) do [Docker Sandboxes](https://docs.docker.c
 | `~/.m2/settings.xml` | mirror `touch-nexus3` → `maven-public`, perfil `touch-default`, plugin group `br.com.touchtec.maven.plugins` |
 | `~/.m2/repository` | [compartilhado entre todos os sandboxes](#cache-do-maven), separado do `~/.m2` da sua máquina |
 | `~/.npmrc` | registry `npm-all` do Nexus, `ignore-scripts=true` |
-| Chromium | do Debian, para os testes do karma. `CHROME_BIN` e `PUPPETEER_EXECUTABLE_PATH` apontam para ele, e o puppeteer não baixa outro |
+| Chromium | para os testes do karma. Os pacotes vêm na imagem do kit, então não são baixados a cada sandbox. `CHROME_BIN` e `PUPPETEER_EXECUTABLE_PATH` apontam para ele, e o puppeteer não baixa outro |
 | idd | skills e agents baixados da branch `alpha` do `touch-ai-tools` ao criar o sandbox |
 | Rede | `nexus3.touchtec.com.br` só para leitura: só `GET` e `HEAD`, nas portas 443 e 5000. As portas 5001 e 5002 são bloqueadas |
 | Senhas | ficam na sua máquina. O proxy do sandbox as coloca nas requisições, então nunca entram no sandbox |
@@ -76,7 +76,7 @@ touch-sbx --configurar
 touch-sbx ~/Workspace/meu-projeto
 ```
 
-Sem a pasta, o script usa a atual. Na primeira vez, ele baixa o kit e cria o sandbox `touch-<pasta>` com o Claude, o que leva alguns minutos. Nas seguintes, só reconecta. **Crie com a VPN ligada:** sem ela, o sandbox abre sem o idd.
+Sem a pasta, o script usa a atual. Na primeira vez, ele baixa o kit e cria o sandbox `touch-<pasta>` com o Claude, o que leva alguns minutos. Nas seguintes, só reconecta. Os outros sandboxes são criados em segundos, porque a imagem do kit só é baixada uma vez por versão. **Crie com a VPN ligada:** sem ela, o sandbox abre sem o idd.
 
 Com a máquina configurada, o script só executa o `sbx run`, com as opções certas:
 
@@ -213,6 +213,12 @@ scripts/touch-sbx.sh ~/Workspace/meu-projeto \
 ```
 
 O argumento `jdkRelease` é a tag de release em [temurin8-binaries](https://github.com/adoptium/temurin8-binaries/releases). Os argumentos só valem na criação do sandbox. Para aplicá-los, remova o sandbox com `sbx rm` e crie de novo. O cache do Maven é mantido.
+
+### Atualizar o Chromium
+
+O Chromium da imagem é o mais novo na data da publicação. Para atualizá-lo, publique uma versão. Com o kit local, o build fica em cache: para baixar de novo, remova o builder com `sbx kit builder rm`.
+
+A imagem do `sbx` também muda com o tempo. Quando algum pacote do kit deixa de servir, a criação baixa só os que faltam. Se ela voltar a demorar, veja `/var/log/sbx-kits/touch-sbx/install-1.log` no sandbox e publique uma versão.
 
 ### Publicar uma versão
 
