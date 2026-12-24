@@ -19,7 +19,7 @@ Este repositório tem um kit (mixin) do [Docker Sandboxes](https://docs.docker.c
 
 O Java do sandbox já confia no certificado do proxy do sbx: um passo de inicialização o importa no `cacerts` do JDK a cada boot.
 
-O comando `touch-sbx` junta ao kit o que ele não consegue definir sozinho: os MCPs da Touch, somente leitura, e as pastas montadas.
+O comando `touch-sbx` junta ao kit o que ele não consegue definir sozinho: os [MCPs da Touch](#mcps-da-touch) e as pastas montadas.
 
 ## Instalar
 
@@ -57,7 +57,7 @@ Não há passo de configuração separado. Antes de criar um sandbox, o `touch-s
 
 | O quê | Como |
 |---|---|
-| MCPs de Jira, Gerrit e Confluence | Registra no `sbx`, somente leitura. Refaz sozinho se os scripts mudarem de lugar |
+| MCPs de Jira, Gerrit e Confluence | Registra no `sbx`, no [modo escolhido](#mcps-da-touch). Refaz sozinho se os scripts mudarem de lugar |
 | Senha do Gerrit | Copia para o cofre do `sbx`, como `touch-gerrit`, a que o MCP do Gerrit já tem no keyring. O kit baixa o idd com ela |
 | Senha do Nexus | Pede usuário e senha uma vez e guarda no cofre do `sbx`, como `touch-nexus` (Maven e npm) e no registro Docker `:5000` |
 
@@ -83,7 +83,7 @@ Com a máquina configurada, o script só executa o `sbx run`, com as opções ce
 sbx run claude --name touch-meu-projeto --kit ghcr.io/gleison-touch/touch-sbx:VERSAO --skills off \
   --static-mcp touchhealth-jira-mcp,touchhealth-gerrit-mcp,touchhealth-confluence-mcp \
   ~/Workspace/meu-projeto ~/.cache/touch-sbx/gerrit-mcp-files:ro ~/.cache/touch-sbx/jira-mcp-files:ro \
-  ~/.cache/touch-sbx/m2-repository:/home/agent/.m2/repository
+  ~/.cache/touch-sbx/m2-repository:/home/agent/.m2/repository ~/.cache/touch-sbx/jira-mcp-envio
 ```
 
 | Parte | Por quê |
@@ -94,6 +94,9 @@ sbx run claude --name touch-meu-projeto --kit ghcr.io/gleison-touch/touch-sbx:VE
 | `--static-mcp` | Só esses três MCPs. Sem isso, o agente acha e adiciona sozinho qualquer MCP registrado na sua máquina |
 | `gerrit-mcp-files:ro` e `jira-mcp-files:ro` | Onde os MCPs do Gerrit e do Jira, que rodam na sua máquina, gravam os arquivos e anexos que o agente pede |
 | `m2-repository` | O `~/.m2/repository` de todos os sandboxes |
+| `jira-mcp-envio` | Onde o agente põe os arquivos que vai enviar ao Jira |
+
+Com `--mcp-read-only`, os nomes dos MCPs ganham o sufixo `-ro`, e a pasta `jira-mcp-envio` não é montada.
 
 ### Cache do Maven
 
@@ -132,6 +135,7 @@ O nome ganha o sufixo `-rm`, para não tocar no sandbox normal do projeto. O que
 |---|---|
 | Usar outro nome | `touch-sbx ~/Workspace/meu-projeto --name touch-teste`. Para abrir de novo, basta `touch-sbx --name touch-teste` |
 | Abrir um terminal no sandbox | `sbx exec -it touch-meu-projeto bash` |
+| Impedir que o agente escreva no Jira e no Gerrit | `touch-sbx ~/Workspace/meu-projeto --mcp-read-only`, na criação. Veja [MCPs da Touch](#mcps-da-touch) |
 | Remover | `sbx rm touch-meu-projeto` |
 
 As demais opções do `sbx run`, como `--memory`, vão no final do comando.
@@ -150,7 +154,7 @@ O kit baixa as skills do `touch-ai-tools` ao criar o sandbox e instala o `idd`, 
 
 O que muda em relação ao idd fora do sandbox:
 
-- O plano não é publicado no campo *Plano para Desenvolvimento*, porque o Jira é só leitura. O idd o mantém em `/home/agent/.touch-ai-tools-data/skill-data/idd/`. Para trazê-lo à sua máquina:
+- Com `--mcp-read-only`, o plano não é publicado no campo *Plano para Desenvolvimento*. Nos dois modos, o idd o mantém em `/home/agent/.touch-ai-tools-data/skill-data/idd/`. Para trazê-lo à sua máquina:
 
   ```bash
   sbx cp touch-meu-projeto:/home/agent/.touch-ai-tools-data/skill-data/idd/ .
@@ -164,13 +168,26 @@ O kit faz dois ajustes na cópia: os nomes `mcp__touchhealth-<x>-mcp__*` viram `
 
 ## MCPs da Touch
 
-Jira, Gerrit e Confluence chegam ao sandbox **somente para leitura**.
+Por padrão, o agente tem **todas as tools** dos MCPs de Jira, Gerrit e Confluence, inclusive as que escrevem. O que ele fizer sai com o seu usuário. Para liberar só a leitura, crie o sandbox com `--mcp-read-only`:
 
+```bash
+touch-sbx ~/Workspace/meu-projeto --mcp-read-only
+```
+
+| | Padrão | `--mcp-read-only` |
+|---|---|---|
+| Jira | Tudo | Ficam de fora `set_custom_field`, comentários, worklogs, transições e envio de anexos |
+| Gerrit | Tudo | Ficam de fora comentários, respostas e resoluções, inclusive rascunhos |
+| Confluence | Tudo (hoje, só há tools de leitura) | Só as tools de leitura conhecidas |
+
+- **O modo só se define na criação.** Para trocar, remova o sandbox com `sbx rm` e crie de novo. Num sandbox que já existe com escrita, `--mcp-read-only` dá erro.
+- **Só leitura:** cada script fixa as tools permitidas, e o servidor recusa as demais. O agente não alcança essa lista, porque ela vive no processo que roda na sua máquina.
 - **Senhas:** os MCPs rodam na sua máquina, pelos scripts de `scripts/mcp/`, e leem a senha do keyring. O sandbox fala só com o gateway do `sbx`.
-- **Só leitura:** cada script fixa as tools permitidas, e o servidor recusa as demais. Ficam de fora, no Jira, `set_custom_field`, comentários, worklogs, transições e envio de anexos; no Gerrit, comentários, respostas e resoluções, inclusive rascunhos. O agente não alcança essa lista, porque ela vive no processo que roda na sua máquina.
+- **Outros sandboxes:** os MCPs ficam registrados na sua máquina. Um sandbox criado sem o `touch-sbx` e sem `--static-mcp` pode achá-los e usá-los, inclusive os com escrita.
+- **Envio de arquivos ao Jira:** o `upload_attachment` e o `set_custom_field` (com `source_path`) leem o arquivo na sua máquina, fora do sandbox. Para o agente não enviar um arquivo qualquer dela, como uma chave SSH, um filtro (`scripts/mcp/_filtro-arquivos.py`) só aceita os que estão em `~/.cache/touch-sbx/jira-mcp-envio`, montada no sandbox. Se o agente pedir outro caminho, a resposta o orienta a copiar o arquivo para lá.
 - **Arquivos do Gerrit:** o `read_file` grava o arquivo na sua máquina e devolve só o caminho. Por isso a pasta é montada no sandbox. Ela precisa ser `0700`, senão o MCP recusa a gravação.
-- **Anexos do Jira:** o `download_attachment` também grava na sua máquina, em `~/.cache/touch-sbx/jira-mcp-files`, montada só para leitura. O MCP aceitaria outra pasta, pedida pelo agente, mas um filtro (`scripts/mcp/_sem-dest-dir.py`) descarta esse pedido.
-- **Limpeza:** os anexos do Jira são temporários. Cada vez que o MCP do Jira inicia, ele apaga os baixados há mais de um dia. Se o agente precisar de um deles de novo, basta baixar outra vez. Os arquivos do Gerrit não são apagados. As duas pastas ficam visíveis em todos os sandboxes.
+- **Anexos do Jira:** o `download_attachment` também grava na sua máquina, em `~/.cache/touch-sbx/jira-mcp-files`, montada só para leitura. O MCP aceitaria outra pasta, pedida pelo agente, mas o mesmo filtro descarta esse pedido.
+- **Limpeza:** os arquivos do Jira, baixados ou para envio, são temporários. Cada vez que o MCP do Jira inicia, ele apaga os de mais de um dia. Se o agente precisar de um deles de novo, basta baixar outra vez. Os arquivos do Gerrit não são apagados. As pastas do Gerrit e dos anexos ficam visíveis em todos os sandboxes, e a de envio, em todos os que têm escrita.
 - **Conectores do claude.ai:** não passam pelo `sbx`. Os que estiverem ligados na sua conta também aparecem no sandbox, inclusive com escrita.
 
 ## Desenvolver o kit
@@ -288,6 +305,8 @@ sbx policy deny network host-indesejado.com
 | `kit ... cannot be installed — its source is not in your allowlist` | O `ghcr.io/gleison-touch/` não está liberado no `sbx`. O `touch-sbx` pede para liberar ao criar um sandbox |
 | `401` ou `denied` ao baixar o kit do `ghcr.io` | O pacote no GitHub ainda está privado |
 | O agente não abre as imagens da issue | O sandbox foi criado antes da montagem da pasta de anexos do Jira. Recrie-o |
+| O agente não acha as tools que escrevem no Jira ou no Gerrit | O sandbox é somente leitura: foi criado com `--mcp-read-only`. Recrie-o sem a opção |
+| `'source_path' recusado` ao enviar um arquivo ao Jira | Esperado: o MCP só lê de `~/.cache/touch-sbx/jira-mcp-envio`. O agente deve copiar o arquivo para lá |
 | `read_file` do Gerrit grava, mas o agente não acha o arquivo | O sandbox foi criado antes da montagem da pasta do Gerrit. Recrie-o |
 | `/idd` não aparece no sandbox | Veja o motivo dentro do sandbox: `grep -rh idd /var/log/sbx-kits/ /var/log/sbx-kit-startup.log`. Em geral é a VPN desligada na criação ou a senha do Gerrit trocada. Ligue a VPN ou rode `touch-sbx --configurar`, e recrie o sandbox |
 | Tools do Jira ou do Gerrit respondem erro de autenticação | Os wrappers de `~/.local/bin` não leem a senha do keyring. Teste na sua máquina com `scripts/mcp/jira.sh` |

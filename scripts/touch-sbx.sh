@@ -14,10 +14,11 @@ else
   kit="${repo}/kit/touch-sbx"
 fi
 kit="${TOUCH_SBX_KIT:-$kit}"
-mcps=touchhealth-jira-mcp,touchhealth-gerrit-mcp,touchhealth-confluence-mcp
 # Onde os MCPs, que rodam na sua máquina, gravam os arquivos que o agente lê.
 gerrit_files="$HOME/.cache/touch-sbx/gerrit-mcp-files"
 jira_files="$HOME/.cache/touch-sbx/jira-mcp-files"
+# Onde o agente põe o que quer enviar ao Jira. O MCP não lê de outra pasta.
+jira_envio="$HOME/.cache/touch-sbx/jira-mcp-envio"
 # O ~/.m2/repository de todos os sandboxes. É separado do da sua máquina.
 m2="$HOME/.cache/touch-sbx/m2-repository"
 
@@ -41,6 +42,9 @@ confere a configuração da máquina (MCPs e senhas) e faz só o que faltar.
 Opções:
   --name NOME      nome do sandbox (padrão: touch-<pasta>)
   --novo           pergunta as pastas e o nome, e cria o sandbox
+  --mcp-read-only  só leitura no Jira, no Gerrit e no Confluence. Sem ela, o
+                   agente também escreve: comentários, campos, transições,
+                   anexos. Só vale na criação
   --configurar     refaz a configuração da máquina; use ao trocar uma senha
   --rm             rascunho: remove o sandbox ao sair. O nome ganha o sufixo
                    -rm, para nunca remover o sandbox normal do projeto
@@ -55,6 +59,7 @@ Exemplos:
   $eu ~/projetos/api
   $eu ~/projetos/api ~/projetos/documentacao:ro
   $eu ~/projetos/api --name api-teste
+  $eu ~/projetos/api --mcp-read-only
   $eu ~/projetos/api --rm
 AJUDA
 }
@@ -62,17 +67,18 @@ AJUDA
 # valida_nome NOME
 valida_nome() { [[ "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]; }
 
-# Antes de tudo, para não mexer em nada: a ajuda, e o --name, que o script
-# precisa conhecer para saber se o sandbox já existe. O que vem depois de "--"
-# é do Claude.
+# Antes de tudo, para não mexer em nada: a ajuda, e as opções que o script
+# precisa conhecer, como o --name, para saber se o sandbox já existe. O que vem
+# depois de "--" é do Claude.
 SBX_NAME="${SBX_NAME:-}"
-nomeado='' rascunho=''
+nomeado='' rascunho='' leitura=''
 args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) ajuda; exit ;;
     --name) [ $# -gt 1 ] || erro "falta o nome depois de --name"; SBX_NAME="$2"; nomeado=sim; shift 2 ;;
     --name=*) SBX_NAME="${1#--name=}"; nomeado=sim; shift ;;
+    --mcp-read-only) leitura=sim; shift ;;
     --rm) rascunho=sim; args+=("$1"); shift ;;
     --) args+=("$@"); break ;;
     *) args+=("$1"); shift ;;
@@ -82,6 +88,12 @@ set -- ${args[@]+"${args[@]}"}
 if [ -n "$nomeado" ] && ! valida_nome "$SBX_NAME"; then
   erro "nome inválido: '$SBX_NAME'. Use só letras, números, ponto e hífen"
 fi
+
+# O registro no sbx vale para a máquina toda, e o modo, para cada sandbox. Por
+# isso cada modo tem os seus nomes: o somente leitura ganha o sufixo -ro.
+sufixo=''
+if [ -n "$leitura" ]; then sufixo=-ro; fi
+mcps="touchhealth-jira-mcp${sufixo},touchhealth-gerrit-mcp${sufixo},touchhealth-confluence-mcp${sufixo}"
 
 # --- Configuração da máquina ------------------------------------------------
 # As senhas ficam no cofre do sbx e nunca entram no sandbox: o proxy as coloca
@@ -147,19 +159,22 @@ autoriza() {
     }' "${credentials}.bak" > "$credentials"
 }
 
-# Registra os MCPs somente leitura. Refaz se este repositório mudou de lugar.
+# Registra os MCPs do modo escolhido. Refaz se este repositório mudou de lugar.
 configura_mcps() {
-  local s nome comando saida
+  local s servidor nome comando saida modo='somente leitura' args=()
+  if [ -z "$leitura" ]; then modo='com escrita'; args=(--args completo); fi
   command -v python3 >/dev/null || erro "falta o python3, usado pelo MCP do Jira"
   for s in jira gerrit confluence; do
-    nome="touchhealth-${s}-mcp" comando="${repo}/scripts/mcp/${s}.sh"
-    [ -x "${mcp_bin}/${nome}-wrapper" ] \
-      || erro "falta ${mcp_bin}/${nome}-wrapper; instale os MCPs da Touch com o touchhealth-mcp-setup"
-    saida=$(sbx mcp inspect "$nome" 2>/dev/null || true)
-    if grep -qE "^ *Command: +" <<<"$saida" && grep -qF " ${comando}" <<<"$saida"; then continue; fi
+    servidor="touchhealth-${s}-mcp" comando="${repo}/scripts/mcp/${s}.sh"
+    nome="${servidor}${sufixo}"
+    [ -x "${mcp_bin}/${servidor}-wrapper" ] \
+      || erro "falta ${mcp_bin}/${servidor}-wrapper; instale os MCPs da Touch com o touchhealth-mcp-setup"
+    # A linha inteira: o argumento "completo" também precisa conferir.
+    saida=$(sbx mcp inspect "$nome" 2>/dev/null | sed -n 's/^ *Command: *//p' || true)
+    if [ "$saida" = "${comando}${args[1]+ ${args[1]}}" ]; then continue; fi
     sbx mcp rm --force "$nome" >/dev/null 2>&1 || true
-    saida=$(sbx mcp add "$nome" --command "$comando" --dir "$HOME" 2>&1) || erro "$saida"
-    echo "✓ ${nome} registrado, somente leitura"
+    saida=$(sbx mcp add "$nome" --command "$comando" ${args[@]+"${args[@]}"} --dir "$HOME" 2>&1) || erro "$saida"
+    echo "✓ ${nome} registrado, ${modo}"
   done
 }
 
@@ -225,7 +240,7 @@ configura() {
   configura_mcps
   configura_gerrit
   configura_nexus
-  mkdir -p -m 700 "$gerrit_files" "$jira_files" "$m2"
+  mkdir -p -m 700 "$gerrit_files" "$jira_files" "$jira_envio" "$m2"
 }
 
 # Só avisa: a opção vale para todos os sandboxes, inclusive os de outros
@@ -319,6 +334,11 @@ pergunta() {
       *)    echo "  $a" ;;
     esac
   done
+  if [ -n "$leitura" ]; then
+    echo "  Jira, Gerrit e Confluence: só leitura"
+  else
+    echo "  Jira, Gerrit e Confluence: leitura e escrita (--mcp-read-only para só leitura)"
+  fi
   confirma "Criar agora?" s || { echo "Nada foi criado. Para recomeçar: $eu --novo"; exit 0; }
   echo
 }
@@ -338,12 +358,25 @@ nome=$(nome_padrao "$projeto")
 if [ -n "$rascunho" ]; then nome="${nome}-rm"; fi
 nome="${SBX_NAME:-$nome}"
 
+# so_leitura NOME: diz se um sandbox existente só tem os MCPs somente leitura.
+so_leitura() {
+  sbx inspect "$1" --json | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+leitura = {f"touchhealth-{n}-mcp-ro" for n in ("jira", "gerrit", "confluence")}
+sys.exit(not (s.get("mcp_mode") == "static" and set(s.get("mcp_servers") or []) <= leitura))'
+}
+
 # O sbx constrói o kit local no próprio builder, e não no Docker da máquina.
 export SBX_KIT_BUILDER=sandbox
 
 if sbx inspect "$nome" >/dev/null 2>&1; then
   if [ -n "$rascunho" ] && [ -n "$SBX_NAME" ]; then
     erro "o sandbox $nome já existe e seria removido ao sair; use outro nome com --rm"
+  fi
+  # O sbx fixa os MCPs na criação. Sem este erro, a opção pareceria ter valido.
+  if [ -n "$leitura" ] && ! so_leitura "$nome"; then
+    erro "o sandbox $nome já existe e não é somente leitura, e isso só se define na criação. Remova-o com 'sbx rm $nome' ou use outro --name"
   fi
   exec sbx run --name "$nome" "$@"
 fi
@@ -355,7 +388,10 @@ fi
 
 configura
 
+pastas=("${gerrit_files}:ro" "${jira_files}:ro" "${m2}:/home/agent/.m2/repository")
+if [ -z "$leitura" ]; then pastas+=("$jira_envio"); fi
+
 # --skills off: libera ~/.claude/skills, onde o kit instala o idd.
 # --static-mcp: só estes MCPs; o agente não acha nem adiciona outros.
 exec sbx run claude --name "$nome" --kit "$kit" --skills off --static-mcp "$mcps" \
-  "$projeto" "${gerrit_files}:ro" "${jira_files}:ro" "${m2}:/home/agent/.m2/repository" "$@"
+  "$projeto" "${pastas[@]}" "$@"

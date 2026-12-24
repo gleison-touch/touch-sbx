@@ -70,7 +70,7 @@ fi
 while read -r _ pasta tipo _; do
   [ "$tipo" = virtiofs ] || continue
   pasta="$(printf '%b' "$pasta")"   # /proc/mounts escreve espaço como \040
-  case "$pasta" in "$origem"|/etc/*|"$casa"/*|*/gerrit-mcp-files|*/jira-mcp-files) continue ;; esac
+  case "$pasta" in "$origem"|/etc/*|"$casa"/*|*/gerrit-mcp-files|*/jira-mcp-files|*/jira-mcp-envio) continue ;; esac
   [ -d "$pasta" ] || continue
   link="$casa/workspace/$(basename "$pasta")"
   [ -e "$link" ] || { ln -sfn "$pasta" "$link"; chown -h agent:agent "$link"; }
