@@ -243,6 +243,28 @@ configura() {
   mkdir -p -m 700 "$gerrit_files" "$jira_files" "$jira_envio" "$m2"
 }
 
+# confere_vpn ARGUMENTOS...: o kit só baixa o idd na criação. Sem a VPN, o
+# sandbox abriria sem ele, e seria preciso recriar. Qualquer resposta do Gerrit
+# serve: a senha não é testada aqui.
+confere_vpn() {
+  local a status
+  for a in "$@"; do
+    # Com as skills montadas da sua máquina, nada é baixado.
+    case "$a" in *:/opt/touch-skills|*:/opt/touch-skills:ro) return 0 ;; esac
+  done
+  status=$(curl -s --connect-timeout 5 -m 10 -o /dev/null -w '%{http_code}' "https://${gerrit_host}/gerrit/") || status=000
+  case "$status" in 000|5??) ;; *) return 0 ;; esac
+  cat >&2 <<AVISO
+aviso: o Gerrit (${gerrit_host}) não respondeu; a VPN está ligada?
+       Sem ele, o sandbox abre sem o /idd e as outras skills da Touch, que só
+       são baixadas na criação. Para tê-las depois, é preciso recriar o sandbox.
+AVISO
+  # Sem terminal não há a quem perguntar: segue só com o aviso.
+  [ -t 0 ] || return 0
+  confirma "Criar mesmo assim, sem as skills?" n \
+    || { echo "Nada foi criado. Ligue a VPN e rode de novo."; exit 0; }
+}
+
 # Só avisa: a opção vale para todos os sandboxes, inclusive os de outros
 # projetos, e exige reiniciar o serviço do sbx.
 avisa_ssh() {
@@ -391,6 +413,7 @@ if [[ "$(cd "$HOME" && pwd -P)/" == "$(cd "$projeto" && pwd -P | sed 's,/$,,')/"
 fi
 
 configura
+confere_vpn "$@"
 
 pastas=("${gerrit_files}:ro" "${jira_files}:ro" "${m2}:/home/agent/.m2/repository")
 if [ -z "$leitura" ]; then pastas+=("$jira_envio"); fi

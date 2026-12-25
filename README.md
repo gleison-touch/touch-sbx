@@ -76,7 +76,7 @@ touch-sbx --configurar
 touch-sbx ~/Workspace/meu-projeto
 ```
 
-Sem a pasta, o script usa a atual. Na primeira vez, ele baixa o kit e cria o sandbox `touch-<pasta>` com o Claude, o que leva alguns minutos. Nas seguintes, só reconecta. Os outros sandboxes são criados em segundos, porque a imagem do kit só é baixada uma vez por versão. **Crie com a VPN ligada:** sem ela, o sandbox abre sem o idd.
+Sem a pasta, o script usa a atual. Na primeira vez, ele baixa o kit e cria o sandbox `touch-<pasta>` com o Claude, o que leva alguns minutos. Nas seguintes, só reconecta. Os outros sandboxes são criados em segundos, porque a imagem do kit só é baixada uma vez por versão. **Crie com a VPN ligada:** sem ela, o sandbox abre sem o idd. Se o Gerrit não responder, o script avisa e pergunta se deve criar mesmo assim.
 
 Com a máquina configurada, o script só executa o `sbx run`, com as opções certas:
 
@@ -145,6 +145,7 @@ As demais opções do `sbx run`, como `--memory`, vão no final do comando.
 
 O kit baixa as skills do `touch-ai-tools` ao criar o sandbox e instala o `idd`, as 11 skills de que ele depende e os agents `developer`, `implementador` e `planejador-fatias`.
 
+- **Se não der para instalar:** o motivo aparece ao abrir o Claude, até você recriar o sandbox.
 - **Versão nova:** recrie o sandbox. O download só acontece na criação.
 - **Outra branch:** acrescente `--kit-arg touchToolsBranch=outra-branch` ao criar.
 - **Skills locais:** para testar mudanças locais, monte a pasta delas ao criar. Ela tem prioridade sobre o download, e basta reiniciar o sandbox para atualizar:
@@ -315,7 +316,7 @@ sbx policy deny network host-indesejado.com
 | O agente não acha as tools que escrevem no Jira ou no Gerrit | O sandbox é somente leitura: foi criado com `--mcp-read-only`. Recrie-o sem a opção |
 | `'source_path' recusado` ao enviar um arquivo ao Jira | Esperado: o MCP só lê de `~/.cache/touch-sbx/jira-mcp-envio`. O agente deve copiar o arquivo para lá |
 | `read_file` do Gerrit grava, mas o agente não acha o arquivo | O sandbox foi criado antes da montagem da pasta do Gerrit. Recrie-o |
-| `/idd` não aparece no sandbox | Veja o motivo dentro do sandbox: `grep -rh idd /var/log/sbx-kits/ /var/log/sbx-kit-startup.log`. Em geral é a VPN desligada na criação ou a senha do Gerrit trocada. Ligue a VPN ou rode `touch-sbx --configurar`, e recrie o sandbox |
+| `/idd` não aparece no sandbox | O motivo aparece ao abrir o Claude. Nos sandboxes criados antes desse aviso, veja dentro do sandbox: `grep -rh idd /var/log/sbx-kits/ /var/log/sbx-kit-startup.log`. Em geral é a VPN desligada na criação ou a senha do Gerrit trocada. Ligue a VPN ou rode `touch-sbx --configurar`, e recrie o sandbox |
 | Tools do Jira ou do Gerrit respondem erro de autenticação | Os wrappers de `~/.local/bin` não leem a senha do keyring. Teste na sua máquina com `scripts/mcp/jira.sh` |
 | Karma não acha o Chrome, ou o puppeteer tenta baixar um | O sandbox foi criado antes de o kit ter o Chromium. Recrie-o |
 | Um teste do karma falha só com o Chromium do sandbox | Ele é mais novo que o do puppeteer do projeto. Confira o teste com um Chrome atual fora do sandbox |

@@ -10,15 +10,24 @@
 #
 # Se /opt/touch-skills estiver montada, vale a montagem e nada é baixado.
 #
+# Se falhar, deixa o motivo em /var/lib/touch-sbx/idd-motivo. O instalar-idd.sh
+# o mostra ao abrir o Claude, porque ninguém vê a saída deste script.
+#
 # Saída: /var/log/sbx-kits/
 set -euo pipefail
 
 branch="$1"
 destino=/var/lib/touch-sbx/touch-skills
+motivo=/var/lib/touch-sbx/idd-motivo
 url="https://git.touchtec.com.br/gerrit/a/plugins/gitiles/touch-ai-tools/+archive/refs/heads/${branch}/packages/skills-catalog/skills.tar.gz"
 
 # Um problema aqui não pode impedir a criação do sandbox: avisa e sai.
-desistir() { echo "idd não baixado: $*" >&2; exit 0; }
+desistir() {
+  echo "idd não baixado: $*" >&2
+  mkdir -p "$(dirname "$motivo")"
+  echo "$*" > "$motivo"
+  exit 0
+}
 
 [ ! -d /opt/touch-skills ] || { echo "skills montadas em /opt/touch-skills; nada a baixar"; exit 0; }
 
@@ -27,12 +36,13 @@ trap 'rm -rf "$tmp"' EXIT
 http="$(curl -sS --connect-timeout 10 --max-time 60 -o "$tmp/skills.tar.gz" -w '%{http_code}' "$url")" || http=000
 case "$http" in
   200) ;;
+  000|5??) desistir "o Gerrit não respondeu na criação do sandbox (HTTP $http). Em geral é a VPN desligada: ligue-a e recrie o sandbox" ;;
   401) desistir "o Gerrit recusou a credencial; rode touch-sbx --configurar na sua máquina e recrie o sandbox" ;;
   404) desistir "a branch $branch não existe no touch-ai-tools, ou sua conta não a lê" ;;
-  *) desistir "o Gerrit respondeu HTTP $http; confira a VPN e recrie o sandbox" ;;
+  *) desistir "o Gerrit respondeu HTTP $http na criação do sandbox; confira a VPN e recrie o sandbox" ;;
 esac
 mkdir "$tmp/skills"
-tar -xzf "$tmp/skills.tar.gz" --no-same-owner -C "$tmp/skills" || desistir "o arquivo baixado está corrompido"
+tar -xzf "$tmp/skills.tar.gz" --no-same-owner -C "$tmp/skills" || desistir "o arquivo baixado do Gerrit está corrompido; recrie o sandbox"
 
 mkdir -p "$(dirname "$destino")"
 rm -rf "$destino"

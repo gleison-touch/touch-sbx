@@ -6,7 +6,7 @@
 #   1. /opt/touch-skills: pasta da sua máquina montada na criação, só para leitura. Serve
 #      a do repositório (packages/skills-catalog/skills) ou ~/.claude/skills;
 #   2. /var/lib/touch-sbx/touch-skills: o que o baixar-idd.sh trouxe do Gerrit.
-# Sem nenhuma das duas, o script não faz nada.
+# Se não der para instalar, um aviso com o motivo aparece ao abrir o Claude.
 #
 # É uma cópia, com um ajuste: o gateway do sbx junta todos os MCPs num servidor
 # só, então mcp__touchhealth-<x>-mcp__<tool> vira mcp__mcp-gateway__<tool>.
@@ -22,10 +22,33 @@ skills=(idd jira-read-issue check-intent jira-related-issues analise-documentaca
         implementar-plano fatias-verticais)
 agents=(developer implementador planejador-fatias)
 
-# Um problema aqui não pode impedir o sandbox de abrir: avisa e sai.
-desistir() { echo "idd não instalado: $*" >&2; exit 0; }
+# O aviso é um hook do Claude. Fica num arquivo só dele, e não no
+# ~/.claude/settings.json, que é do sbx e do usuário.
+aviso=/etc/claude-code/managed-settings.d/touch-sbx-idd.json
 
-[ -d "$origem" ] || exit 0
+# avisa MOTIVO: mostra o motivo a cada vez que o Claude abrir.
+avisa() {
+  echo "idd não instalado: $*" >&2
+  mkdir -p "$(dirname "$aviso")"
+  python3 -I - "$*" > "$aviso" <<'PY'
+import json, shlex, sys
+texto = f"touch-sbx: o /idd e as outras skills da Touch não foram instalados: {sys.argv[1]}."
+comando = "printf '%s' " + shlex.quote(json.dumps({"systemMessage": texto}))
+hook = {"matcher": "startup|resume", "hooks": [{"type": "command", "command": comando}]}
+print(json.dumps({"hooks": {"SessionStart": [hook]}}, indent=2))
+PY
+  chmod 644 "$aviso"
+}
+
+# Um problema aqui não pode impedir o sandbox de abrir: avisa e sai.
+desistir() { avisa "$*"; exit 0; }
+trap 'avisa "erro inesperado; veja /var/log/sbx-kit-startup.log no sandbox"' ERR
+
+# O motivo da última vez pode já não valer.
+rm -f "$aviso"
+
+[ -d "$origem" ] || desistir "$(cat /var/lib/touch-sbx/idd-motivo 2>/dev/null \
+  || echo "as skills não foram baixadas na criação; veja /var/log/sbx-kits/ no sandbox")"
 
 # Localiza tudo antes de mexer no que já está instalado.
 tmp="$(mktemp -d)"
