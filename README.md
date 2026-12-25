@@ -59,12 +59,14 @@ Não há passo de configuração separado. Antes de criar um sandbox, o `touch-s
 | O quê | Como |
 |---|---|
 | MCPs de Jira, Gerrit e Confluence | Registra no `sbx`, no [modo escolhido](#mcps-da-touch). Refaz sozinho se os scripts mudarem de lugar |
-| Senha do Gerrit | Copia para o cofre do `sbx`, como `touch-gerrit`, a que o MCP do Gerrit já tem no keyring. O kit baixa o idd com ela |
-| Senha do Nexus | Pede usuário e senha uma vez e guarda no cofre do `sbx`, como `touch-nexus` (Maven e npm) e no registro Docker `:5000` |
+| Senha do Gerrit | Usa a que o MCP do Gerrit já tem no keyring. O kit baixa o idd com ela |
+| Senha do Nexus | Pede usuário e senha uma vez e guarda no keyring da sua máquina, como `touch-sbx-nexus`. Vale para Maven, npm e Docker |
+
+Antes de criar cada sandbox, o script copia as senhas para o cofre do `sbx`, só para o nome dele: `touch-gerrit`, `touch-nexus` e o registro Docker `:5000`. Os sandboxes de outros projetos não as recebem. O `sbx rm` apaga as do sandbox removido. Para conferir, rode `sbx secret ls`.
 
 As senhas são testadas antes de guardadas, e cada uma só pode ser usada no seu host (`~/.config/sbx/credentials.yaml`). Se algo falhar, o script diz o motivo e não cria o sandbox.
 
-**Trocou a senha do Nexus ou do Gerrit?** O script só vê se há uma senha guardada, não se ela ainda vale. Refaça a configuração:
+**Trocou a senha do Nexus ou do Gerrit?** Refaça a configuração. A senha nova vale para os próximos sandboxes. Os que já existem continuam com a antiga: remova-os com `sbx rm` e crie de novo.
 
 ```bash
 touch-sbx --configurar
@@ -78,7 +80,7 @@ touch-sbx ~/Workspace/meu-projeto
 
 Sem a pasta, o script usa a atual. Na primeira vez, ele baixa o kit e cria o sandbox `touch-<pasta>` com o Claude, o que leva alguns minutos. Nas seguintes, só reconecta. Os outros sandboxes são criados em segundos, porque a imagem do kit só é baixada uma vez por versão. **Crie com a VPN ligada:** sem ela, o sandbox abre sem o idd. Se o Gerrit não responder, o script avisa e pergunta se deve criar mesmo assim.
 
-Com a máquina configurada, o script só executa o `sbx run`, com as opções certas:
+Com a máquina configurada, o script guarda as senhas para o sandbox e executa o `sbx run`, com as opções certas:
 
 ```bash
 sbx run claude --name touch-meu-projeto --kit ghcr.io/gleison-touch/touch-sbx:VERSAO --skills off \
@@ -303,7 +305,7 @@ sbx policy deny network host-indesejado.com
 
 | Sintoma | Causa provável |
 |---|---|
-| `HTTP Status: 401` no Maven ou npm | Credencial ausente ou errada. Rode `touch-sbx --configurar` e reinicie o sandbox (`sbx stop` e abra de novo) |
+| `HTTP Status: 401` no Maven ou npm | Credencial ausente ou errada. Rode `touch-sbx --configurar` e recrie o sandbox |
 | `401` só no Maven, e `sbx policy log` mostra o Nexus como `transparent` | O `settings.xml` em uso não tem o bloco `<proxies>` |
 | `403` do proxy no Nexus em `npm audit`, `mvn deploy`, `npm publish` ou `docker push` | Esperado: o sandbox só lê do Nexus. O corpo pode ser `Blocked by...` ou `Approval required...`; neste caso recuse o pedido na sua máquina (`sbx policy approval ls`). Veja [Nexus somente leitura](#nexus-somente-leitura) |
 | `mvn dependency:get -Dartifact=...` avulso falha com `Remote host terminated the handshake` | Esse comando, fora de um projeto, resolve o artefato sem passar pelo proxy. Use `mvn dependency:resolve` num `pom.xml` |

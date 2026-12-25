@@ -91,7 +91,9 @@ if [ -n "$nomeado" ] && ! valida_nome "$SBX_NAME"; then
 fi
 
 # --- Configuração da máquina ------------------------------------------------
-# As senhas ficam no cofre do sbx e nunca entram no sandbox: o proxy as coloca
+# As senhas ficam no keyring da máquina, e o script as copia para o cofre do sbx,
+# uma vez para cada sandbox da Touch. Uma secret global chegaria também aos
+# sandboxes de outros projetos. Elas nunca entram no sandbox: o proxy as coloca
 # nas requisições.
 
 mcp_bin="${TOUCHHEALTH_MCP_BIN:-$HOME/.local/bin}"
@@ -115,9 +117,6 @@ confirma() {
   done
 }
 
-# tem_segredo TIPO NOME
-tem_segredo() { grep -qE "^\(global\) +$1 +$2 " <<<"$segredos"; }
-
 # confere_senha NOME USUARIO SENHA URL: testa a senha antes de guardá-la. O curl
 # a lê da entrada padrão, para não expô-la na linha de comando.
 confere_senha() {
@@ -132,11 +131,33 @@ confere_senha() {
   esac
 }
 
-# guarda_segredo SERVICO USUARIO SENHA: o valor vai em "Authorization: Basic".
+# guarda_segredo SANDBOX SERVICO USUARIO SENHA: vai em "Authorization: Basic".
 guarda_segredo() {
   local saida
   # O sbx escreve "Enter secret:" mesmo lendo da entrada padrão; só mostra se falhar.
-  saida=$(printf '%s:%s' "$2" "$3" | base64 | tr -d '\n' | sbx secret set "$1" --force 2>&1) || erro "$saida"
+  saida=$(printf '%s:%s' "$3" "$4" | base64 | tr -d '\n' | sbx secret set "$2" --sandbox "$1" --force 2>&1) || erro "$saida"
+}
+
+# guarda_segredos SANDBOX: dá as senhas só a esse sandbox, que pode ainda não
+# existir. Depende de configura_gerrit e configura_nexus.
+guarda_segredos() {
+  local saida
+  guarda_segredo "$1" touch-gerrit "$gerrit_usuario" "$gerrit_senha"
+  guarda_segredo "$1" touch-nexus "$nexus_usuario" "$nexus_senha"
+  saida=$(printf '%s' "$nexus_senha" | sbx secret set --sandbox "$1" --force \
+    --registry "$nexus_docker" --username "$nexus_usuario" --password-stdin 2>&1) || erro "$saida"
+}
+
+# descarta_segredos SANDBOX: se o sandbox não existe, por falha na criação ou
+# pelo --rm, apaga as senhas dele. Senão, iriam para outro com o mesmo nome.
+descarta_segredos() {
+  local nomes
+  # Na dúvida, não apaga.
+  nomes=$(sbx ls --quiet 2>/dev/null) || return 0
+  if grep -qxF -- "$1" <<<"$nomes"; then return 0; fi
+  sbx secret rm touch-gerrit --sandbox "$1" --force >/dev/null 2>&1 || true
+  sbx secret rm touch-nexus --sandbox "$1" --force >/dev/null 2>&1 || true
+  sbx secret rm --registry "$nexus_docker" --sandbox "$1" --force >/dev/null 2>&1 || true
 }
 
 # autoriza SERVICO HOST: permite usar o segredo nesse host.
@@ -178,41 +199,37 @@ configura_mcps() {
   done
 }
 
-# Copia a senha que o MCP do Gerrit já tem no keyring. O kit baixa o idd com ela.
+# Lê a senha que o MCP do Gerrit já tem no keyring. O kit baixa o idd com ela.
 configura_gerrit() {
-  if [ -z "$refazer" ] && tem_segredo service touch-gerrit; then
-    autoriza touch-gerrit "$gerrit_host"
-    return
+  gerrit_usuario=$(sed -n 's/^export GERRIT_USERNAME=//p' "${mcp_bin}/touchhealth-gerrit-mcp-wrapper" | tr -d "\"'")
+  [ -n "$gerrit_usuario" ] || erro "não achei o usuário do Gerrit em ${mcp_bin}/touchhealth-gerrit-mcp-wrapper"
+  gerrit_senha=$("${mcp_bin}/keyring" get touch-gerrit-http "$gerrit_usuario") \
+    || erro "não achei no keyring a senha do Gerrit de ${gerrit_usuario}; rode o touchhealth-mcp-setup"
+  # Na criação sem a VPN, segue sem testar: quem decidiu isso foi o confere_vpn.
+  if [ -n "$refazer" ] || [ -n "$gerrit_responde" ]; then
+    confere_senha Gerrit "$gerrit_usuario" "$gerrit_senha" "https://${gerrit_host}/gerrit/a/projects/touch-ai-tools"
   fi
-  local usuario senha
-  usuario=$(sed -n 's/^export GERRIT_USERNAME=//p' "${mcp_bin}/touchhealth-gerrit-mcp-wrapper" | tr -d "\"'")
-  [ -n "$usuario" ] || erro "não achei o usuário do Gerrit em ${mcp_bin}/touchhealth-gerrit-mcp-wrapper"
-  senha=$("${mcp_bin}/keyring" get touch-gerrit-http "$usuario") \
-    || erro "não achei no keyring a senha do Gerrit de ${usuario}; rode o touchhealth-mcp-setup"
-  confere_senha Gerrit "$usuario" "$senha" "https://${gerrit_host}/gerrit/a/projects/touch-ai-tools"
-  guarda_segredo touch-gerrit "$usuario" "$senha"
   autoriza touch-gerrit "$gerrit_host"
-  echo "✓ senha do Gerrit guardada"
 }
 
-# Pede a senha do Nexus: a do ~/.m2/settings.xml está criptografada.
+# Lê do keyring a senha do Nexus. Na primeira vez, pede e a guarda lá: a do
+# ~/.m2/settings.xml está criptografada, e o cofre do sbx não a devolve.
 configura_nexus() {
-  if [ -z "$refazer" ] && tem_segredo service touch-nexus && tem_segredo registry "$nexus_docker"; then
-    autoriza touch-nexus "$nexus_host"
+  local conta saida
+  autoriza touch-nexus "$nexus_host"
+  # O usuário vai junto da senha, para não ser preciso guardá-lo em outro lugar.
+  if [ -z "$refazer" ] && conta=$("${mcp_bin}/keyring" get touch-sbx-nexus conta 2>/dev/null) && [[ "$conta" == *:* ]]; then
+    nexus_usuario="${conta%%:*}" nexus_senha="${conta#*:}"
     return
   fi
   [ -t 0 ] || erro "falta a senha do Nexus; rode num terminal: $eu --configurar"
-  local usuario senha saida
-  read -r -p "Usuário do Nexus (${nexus_host}): " usuario
-  read -r -s -p "Senha do Nexus: " senha
+  read -r -p "Usuário do Nexus (${nexus_host}): " nexus_usuario
+  read -r -s -p "Senha do Nexus: " nexus_senha
   echo
-  [ -n "$usuario" ] && [ -n "$senha" ] || erro "usuário e senha são obrigatórios"
-  confere_senha Nexus "$usuario" "$senha" "https://${nexus_host}/repository/maven-public/junit/junit/4.12/junit-4.12.pom"
-  guarda_segredo touch-nexus "$usuario" "$senha"
-  autoriza touch-nexus "$nexus_host"
-  saida=$(printf '%s' "$senha" | sbx secret set --all-sandboxes --force \
-    --registry "$nexus_docker" --username "$usuario" --password-stdin 2>&1) || erro "$saida"
-  echo "✓ senha do Nexus guardada, para Maven, npm e Docker"
+  [ -n "$nexus_usuario" ] && [ -n "$nexus_senha" ] || erro "usuário e senha são obrigatórios"
+  confere_senha Nexus "$nexus_usuario" "$nexus_senha" "https://${nexus_host}/repository/maven-public/junit/junit/4.12/junit-4.12.pom"
+  saida=$(printf '%s:%s' "$nexus_usuario" "$nexus_senha" | "${mcp_bin}/keyring" set touch-sbx-nexus conta 2>&1) || erro "$saida"
+  echo "✓ senha do Nexus guardada no keyring, para Maven, npm e Docker"
 }
 
 # O sbx só aceita kits do Docker Hub. Libera os deste dono, com a sua confirmação.
@@ -236,7 +253,6 @@ if not any(registro.startswith(p) for p in lista):
 
 configura() {
   libera_registro
-  segredos=$(sbx secret ls)
   configura_mcps
   configura_gerrit
   configura_nexus
@@ -245,7 +261,7 @@ configura() {
 
 # confere_vpn ARGUMENTOS...: o kit só baixa o idd na criação. Sem a VPN, o
 # sandbox abriria sem ele, e seria preciso recriar. Qualquer resposta do Gerrit
-# serve: a senha não é testada aqui.
+# serve: a senha é testada depois, no configura_gerrit, se $gerrit_responde.
 confere_vpn() {
   local a status
   for a in "$@"; do
@@ -253,7 +269,7 @@ confere_vpn() {
     case "$a" in *:/opt/touch-skills|*:/opt/touch-skills:ro) return 0 ;; esac
   done
   status=$(curl -s --connect-timeout 5 -m 10 -o /dev/null -w '%{http_code}' "https://${gerrit_host}/gerrit/") || status=000
-  case "$status" in 000|5??) ;; *) return 0 ;; esac
+  case "$status" in 000|5??) ;; *) gerrit_responde=sim; return 0 ;; esac
   cat >&2 <<AVISO
 aviso: o Gerrit (${gerrit_host}) não respondeu; a VPN está ligada?
        Sem ele, o sandbox abre sem o /idd e as outras skills da Touch, que só
@@ -282,7 +298,7 @@ AVISO
 command -v sbx >/dev/null || erro "sbx não encontrado no PATH"
 avisa_ssh
 
-refazer=
+refazer='' gerrit_responde=''
 if [ "${1:-}" = --configurar ]; then
   refazer=sim
   configura
@@ -412,13 +428,16 @@ if [[ "$(cd "$HOME" && pwd -P)/" == "$(cd "$projeto" && pwd -P | sed 's,/$,,')/"
   erro "o sandbox $nome não existe, e $projeto contém a sua pasta pessoal inteira; informe a pasta do projeto"
 fi
 
-configura
 confere_vpn "$@"
+configura
 
 pastas=("${gerrit_files}:ro" "${jira_files}:ro" "${m2}:/home/agent/.m2/repository")
 if [ -z "$leitura" ]; then pastas+=("$jira_envio"); fi
 
 # --skills off: libera ~/.claude/skills, onde o kit instala o idd.
 # --static-mcp: só estes MCPs; o agente não acha nem adiciona outros.
-exec sbx run claude --name "$nome" --kit "$kit" --skills off --static-mcp "$mcps" \
+# Sem exec, para limpar as senhas se o sandbox não for criado ou for um rascunho.
+trap 'descarta_segredos "$nome"' EXIT
+guarda_segredos "$nome"
+sbx run claude --name "$nome" --kit "$kit" --skills off --static-mcp "$mcps" \
   "$projeto" "${pastas[@]}" "$@"
